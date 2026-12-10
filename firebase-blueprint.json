@@ -14,7 +14,7 @@
         "ref": { "type": "string" },
         "tipo": { "type": "string" },
         "obs": { "type": "string" },
-        "estatus": { "type": "string", "enum": ["CARGADO", "PENDIENTE", "EN PROCESO / COMPRA", "PARCIAL", "ENTREGA INMEDIATA", "REVISADO", "PROGRAMADO", "EN RUTA", "FINALIZADO"] },
+        "estatus": { "type": "string", "enum": ["CARGADO", "PENDIENTE", "EN PROCESO / COMPRA", "PARCIAL", "ENTREGA INMEDIATA", "REVISADO", "PROGRAMADO", "EN RUTA", "FINALIZADO", "REPROGRAMAR POR INCIDENCIA"] },
         "comprasObs": { "type": "string" },
         "comprasUbic": { "type": "string" },
         "chofer": { "type": "string" },
@@ -26,7 +26,11 @@
         "receptor": { "type": "string" },
         "fotoUrl": { "type": "string" },
         "dateped": { "type": "string" },
-        "numInt": { "type": "string" }
+        "numInt": { "type": "string" },
+        "incidenciaMotivo": { "type": "string" },
+        "incidenciaDetalle": { "type": "string" },
+        "incidenciaFecha": { "type": "string" },
+        "incidenciaChofer": { "type": "string" }
       },
       "required": ["ticket", "tienda", "estatus"]
     },
@@ -112,6 +116,69 @@
         "fechaArchivado": { "type": "string" }
       },
       "required": ["id", "fechaArchivado"]
+    },
+    "UnidadConfig": {
+      "title": "UnidadConfig",
+      "description": "Expediente completo de unidad de reparto (datos fijos, mantenimiento, verificación y seguro)",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string" },
+        "placa": { "type": "string" },
+        "rendimiento": { "type": "number" },
+        "combustiblePrecio": { "type": "number" },
+        "modelo": { "type": "string" },
+        "anio": { "type": "string" },
+        "numeroSerie": { "type": "string" },
+        "kmActualManual": { "type": "number" },
+        "kmUltimoServicio": { "type": "number" },
+        "fechaUltimoServicio": { "type": "string" },
+        "intervaloServicioKm": { "type": "number" },
+        "intervaloServicioMeses": { "type": "number" },
+        "holograma": { "type": "string" },
+        "ultimoPeriodoVerificado": { "type": "string" },
+        "fechaLimiteVerificacion": { "type": "string" },
+        "aseguradora": { "type": "string" },
+        "numeroPoliza": { "type": "string" },
+        "telefonoSiniestros": { "type": "string" },
+        "fechaVencimientoSeguro": { "type": "string" }
+      },
+      "required": ["id", "placa"]
+    },
+    "MantenimientoUnidad": {
+      "title": "MantenimientoUnidad",
+      "description": "Registro de servicio preventivo o reparación realizada a una unidad",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string" },
+        "unidadId": { "type": "string" },
+        "fecha": { "type": "string" },
+        "kilometraje": { "type": "number" },
+        "tipo": { "type": "string", "enum": ["SERVICIO_PREVENTIVO", "REPARACION"] },
+        "concepto": { "type": "string" },
+        "taller": { "type": "string" },
+        "monto": { "type": "number" },
+        "notas": { "type": "string" },
+        "creadoEn": { "type": "string" }
+      },
+      "required": ["id", "unidadId", "fecha", "tipo", "concepto", "monto"]
+    },
+    "CargaGasolina": {
+      "title": "CargaGasolina",
+      "description": "Registro real de recarga de combustible pagada por unidad",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string" },
+        "unidadId": { "type": "string" },
+        "placa": { "type": "string" },
+        "fecha": { "type": "string" },
+        "litros": { "type": "number" },
+        "monto": { "type": "number" },
+        "precioLitro": { "type": "number" },
+        "notas": { "type": "string" },
+        "registradoPor": { "type": "string", "enum": ["LOGISTICA", "ADMIN"] },
+        "creadoEn": { "type": "string" }
+      },
+      "required": ["id", "unidadId", "fecha", "litros", "monto"]
     }
   },
   "firestore": {
@@ -134,6 +201,18 @@
     "tiendas": {
       "schema": { "$ref": "#/entities/TiendaConfig" },
       "description": "Catálogo de tiendas registradas"
+    },
+    "unidades": {
+      "schema": { "$ref": "#/entities/UnidadConfig" },
+      "description": "Catálogo y expediente completo de unidades de reparto"
+    },
+    "mantenimientos_unidades": {
+      "schema": { "$ref": "#/entities/MantenimientoUnidad" },
+      "description": "Historial de servicios preventivos, reparaciones y costos por unidad"
+    },
+    "cargas_gasolina": {
+      "schema": { "$ref": "#/entities/CargaGasolina" },
+      "description": "Control real de litros, montos y fechas de recargas de gasolina por unidad"
     },
     "historial_entregas": {
       "schema": { "$ref": "#/entities/HistorialEntrega" },

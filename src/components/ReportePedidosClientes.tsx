@@ -20,7 +20,7 @@ import {
 } from 'lucide-react';
 import { formatedDisplayDate, formatedDisplayDateTime, useLogistika } from '../context/LogistikaContext';
 import { DashboardGeneralOperaciones } from './DashboardGeneralOperaciones';
-import { computeDashboardMetrics, formatDurationHuman, formatHoursDecimal } from '../lib/dashboardMetrics';
+import { computeDashboardMetrics, extractOrderMonthKey, formatDurationHuman, formatHoursDecimal, formatMonthLabel } from '../lib/dashboardMetrics';
 import { buildPdfChartsHtml } from '../lib/dashboardChartsSvg';
 
 interface Props {
@@ -36,6 +36,7 @@ export const ReportePedidosClientes: React.FC<Props> = ({
 }) => {
   const { logs } = useLogistika();
   // Filters
+  const [filtroMes, setFiltroMes] = useState<string>('TODOS');
   const [origenDatos, setOrigenDatos] = useState<'TODOS' | 'ACTIVOS' | 'HISTORIAL'>('TODOS');
   const [filtroTienda, setFiltroTienda] = useState<string>('TODAS');
   const [busqueda, setBusqueda] = useState<string>('');
@@ -65,10 +66,34 @@ export const ReportePedidosClientes: React.FC<Props> = ({
     return Array.from(ticketMap.values());
   }, [pedidosActivos, historialEntregas, origenDatos]);
 
+  // Available months for the Month filter dropdown (most recent first)
+  const mesesDisponibles = useMemo(() => {
+    const counts = new Map<string, number>();
+    todosLosPedidos.forEach(p => {
+      const mKey = extractOrderMonthKey(p);
+      counts.set(mKey, (counts.get(mKey) || 0) + 1);
+    });
+    return Array.from(counts.entries())
+      .sort((a, b) => {
+        if (a[0] === 'SIN-FECHA') return 1;
+        if (b[0] === 'SIN-FECHA') return -1;
+        return b[0].localeCompare(a[0]);
+      })
+      .map(([mesKey, count]) => ({
+        mesKey,
+        label: formatMonthLabel(mesKey),
+        count
+      }));
+  }, [todosLosPedidos]);
+
   // Filtered dataset
   const pedidosFiltrados = useMemo(() => {
     const q = busqueda.toLowerCase().trim();
     return todosLosPedidos.filter(p => {
+      // Filter by Mes
+      if (filtroMes !== 'TODOS' && extractOrderMonthKey(p) !== filtroMes) {
+        return false;
+      }
       // Filter by Tienda
       if (filtroTienda !== 'TODAS' && (p.tienda || '').toUpperCase() !== filtroTienda.toUpperCase()) {
         return false;
@@ -91,7 +116,7 @@ export const ReportePedidosClientes: React.FC<Props> = ({
       }
       return true;
     });
-  }, [todosLosPedidos, filtroTienda, filtroEstatus, busqueda]);
+  }, [todosLosPedidos, filtroMes, filtroTienda, filtroEstatus, busqueda]);
 
   // Grouped by Client
   const reporteClientes = useMemo(() => {
@@ -214,7 +239,9 @@ export const ReportePedidosClientes: React.FC<Props> = ({
       'Fecha Envío',
       'Observaciones Tienda',
       'Receptor Final',
-      'Fecha Finalizado'
+      'Fecha Finalizado',
+      'Incidencia Motivo',
+      'Incidencia Detalle'
     ];
 
     const filas = pedidosFiltrados.map(p => [
@@ -231,7 +258,9 @@ export const ReportePedidosClientes: React.FC<Props> = ({
       `"${p.dateenv || ''}"`,
       `"${(p.obs || '').replace(/"/g, '""')}"`,
       `"${p.receptor || ''}"`,
-      `"${p.fechaFinalizado || ''}"`
+      `"${p.fechaFinalizado || ''}"`,
+      `"${(p.incidenciaMotivo || '').replace(/"/g, '""')}"`,
+      `"${(p.incidenciaDetalle || '').replace(/"/g, '""')}"`
     ]);
 
     const csvContent = '\uFEFF' + [headers.join(','), ...filas.map(f => f.join(','))].join('\r\n');
@@ -536,6 +565,7 @@ export const ReportePedidosClientes: React.FC<Props> = ({
               <p class="subtitle">Análisis Integral de Carga de Trabajo, Cruce Tienda vs Choferes, Tiempos de Entrega y Recurrencia</p>
             </div>
             <div class="info-box">
+              <div>Mes: <strong>${filtroMes === 'TODOS' ? 'Todos los meses' : formatMonthLabel(filtroMes)}</strong></div>
               <div>Filtro Tienda: <strong>${filtroTienda === 'TODAS' ? 'Todas' : filtroTienda}</strong></div>
               <div>Total Pedidos: <strong>${totalRegistros} registros</strong></div>
               <div>Fecha Emisión: <strong>${new Date().toLocaleDateString('es-MX', { day: '2-digit', month: 'short', year: 'numeric' })}</strong></div>
@@ -916,7 +946,7 @@ export const ReportePedidosClientes: React.FC<Props> = ({
                   <td>${p.tienda}</td>
                   <td>${p.chofer || 'Por asignar'}</td>
                   <td style="text-align: center;">
-                    <span class="badge ${p.estatus === 'EN RUTA' ? 'badge-ruta' : p.estatus === 'CARGADO' ? 'badge-cargado' : 'badge-prog'}">
+                    <span class="badge ${p.estatus === 'EN RUTA' ? 'badge-ruta' : p.estatus === 'CARGADO' ? 'badge-cargado' : 'badge-prog'}" ${p.estatus === 'REPROGRAMAR POR INCIDENCIA' ? 'style="background:#ffe4e6;color:#be123c;border:1px solid #fecdd3;"' : ''}>
                       ${p.estatus}
                     </span>
                   </td>
@@ -1194,7 +1224,7 @@ export const ReportePedidosClientes: React.FC<Props> = ({
         <div class="header-box">
           <div>
             <h1>LOGISTIKA · ${titulo}</h1>
-            <p>Filtro: ${filtroTienda === 'TODAS' ? 'Todas las sucursales' : filtroTienda} | Estatus: ${filtroEstatus} | Origen: ${origenDatos}</p>
+            <p>Mes: ${filtroMes === 'TODOS' ? 'Todos' : formatMonthLabel(filtroMes)} | Tienda: ${filtroTienda === 'TODAS' ? 'Todas las sucursales' : filtroTienda} | Estatus: ${filtroEstatus} | Origen: ${origenDatos}</p>
           </div>
           <div style="text-align: right; font-size: 10px; color: #64748b;">
             <strong>Emisión:</strong> ${new Date().toLocaleDateString('es-MX', { year: 'numeric', month: 'long', day: 'numeric', hour: '2-digit', minute: '2-digit' })}
@@ -1401,7 +1431,25 @@ export const ReportePedidosClientes: React.FC<Props> = ({
         </div>
 
         {/* Dropdown Filters row */}
-        <div className="grid grid-cols-1 sm:grid-cols-2 md:grid-cols-4 gap-3 pt-2 border-t border-slate-800/60 text-xs">
+        <div className="grid grid-cols-1 sm:grid-cols-2 md:grid-cols-3 lg:grid-cols-5 gap-3 pt-2 border-t border-slate-800/60 text-xs">
+          <div>
+            <label className="block text-[10px] font-bold text-cyan-400 uppercase tracking-widest mb-1">
+              Filtrar por Mes
+            </label>
+            <select
+              value={filtroMes}
+              onChange={(e) => setFiltroMes(e.target.value)}
+              className="w-full bg-slate-950 border border-slate-800 text-slate-200 rounded-lg p-2 focus:outline-none focus:border-cyan-500 font-medium"
+            >
+              <option value="TODOS">Todos los meses</option>
+              {mesesDisponibles.map(m => (
+                <option key={m.mesKey} value={m.mesKey}>
+                  {m.label} ({m.count})
+                </option>
+              ))}
+            </select>
+          </div>
+
           <div>
             <label className="block text-[10px] font-bold text-slate-400 uppercase tracking-widest mb-1">
               Origen de Datos
@@ -1449,6 +1497,7 @@ export const ReportePedidosClientes: React.FC<Props> = ({
               <option value="CARGADO">CARGADO</option>
               <option value="REVISADO">REVISADO</option>
               <option value="PENDIENTE">PENDIENTE</option>
+              <option value="REPROGRAMAR POR INCIDENCIA">REPROGRAMAR POR INCIDENCIA</option>
             </select>
           </div>
 
@@ -1475,6 +1524,7 @@ export const ReportePedidosClientes: React.FC<Props> = ({
           pedidos={pedidosFiltrados}
           tiendas={tiendas}
           logs={logs}
+          filtroMesLabel={filtroMes !== 'TODOS' ? formatMonthLabel(filtroMes) : undefined}
           onPrintDashboard={handleImprimirDashboardPDF}
         />
       )}
@@ -1688,10 +1738,17 @@ export const ReportePedidosClientes: React.FC<Props> = ({
                             ? 'bg-emerald-950/70 border border-emerald-900/60 text-emerald-400' 
                             : p.estatus === 'EN RUTA'
                             ? 'bg-amber-950/70 border border-amber-900/60 text-amber-400 animate-pulse'
+                            : p.estatus === 'REPROGRAMAR POR INCIDENCIA'
+                            ? 'bg-rose-950/70 border border-rose-800/70 text-rose-400'
                             : 'bg-indigo-950/70 border border-indigo-900/60 text-indigo-400'
                         }`}>
                           {p.estatus}
                         </span>
+                        {p.incidenciaMotivo && (
+                          <p className="text-[10px] text-rose-300 mt-1 font-medium">
+                            {p.incidenciaMotivo}{p.incidenciaDetalle ? `: ${p.incidenciaDetalle}` : ''}
+                          </p>
+                        )}
                       </td>
                       <td className="py-3 px-3 text-slate-300 font-medium text-[11px]">
                         {p.chofer || 'Sin chofer'}

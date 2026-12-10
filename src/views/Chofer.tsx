@@ -5,9 +5,16 @@
 
 import React, { useState } from 'react';
 import { useLogistika, formatedDisplayDate, getMexicoCityDateStr } from '../context/LogistikaContext';
-import { Truck, MapPin, Phone, CheckCircle, Play, Image, Upload, RefreshCw, Wifi, WifiOff, X } from 'lucide-react';
+import { Truck, MapPin, Phone, CheckCircle, Play, Image, Upload, RefreshCw, Wifi, WifiOff, X, AlertTriangle, Shield, Copy } from 'lucide-react';
 import Swal from 'sweetalert2';
 import { compressBase64Image } from '../lib/imageCompressor';
+
+const INCIDENCIA_OPCIONES = [
+  'No hay quien reciba Materiales.',
+  'Entrega Incompleta.',
+  'Material Dañado.',
+  'Otros'
+] as const;
 
 export const Chofer: React.FC<{ lockedDriver?: string }> = ({ lockedDriver }) => {
   const {
@@ -63,6 +70,17 @@ export const Chofer: React.FC<{ lockedDriver?: string }> = ({ lockedDriver }) =>
   const [receptor, setReceptor] = useState('');
   const [comentarios, setComentarios] = useState('');
   const [capturedFotos, setCapturedFotos] = useState<string[]>([]);
+
+  // Active inputs inside delivery incidence report
+  const [incidenciaTicketId, setIncidenciaTicketId] = useState<string | null>(null);
+  const [incidenciaMotivo, setIncidenciaMotivo] = useState<string>('');
+  const [incidenciaDetalle, setIncidenciaDetalle] = useState<string>('');
+  const [incidenciaFotos, setIncidenciaFotos] = useState<string[]>([]);
+
+  // Discreet read-only emergency insurance modal
+  const [seguroModalOpen, setSeguroModalOpen] = useState(false);
+  const [seguroUnidadId, setSeguroUnidadId] = useState<string>('');
+  const [polizaCopiada, setPolizaCopiada] = useState(false);
 
   const activeTaskList = obtenerTareasChofer(activeChofer);
 
@@ -340,6 +358,126 @@ export const Chofer: React.FC<{ lockedDriver?: string }> = ({ lockedDriver }) =>
     setCapturedFotos([]);
   };
 
+  const handleOpenIncidencia = (task: any) => {
+    setIncidenciaTicketId(task.id);
+    setIncidenciaMotivo('');
+    setIncidenciaDetalle('');
+    setIncidenciaFotos([]);
+  };
+
+  const handleIncidenciaFotoUpload = (e: React.ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0];
+    if (file) {
+      if (incidenciaFotos.length >= 5) {
+        Swal.fire({
+          icon: 'warning',
+          title: 'Límite alcanzado',
+          text: 'Solo se pueden agregar hasta 5 fotografías de la incidencia.',
+          background: '#0d1b2a',
+          color: '#fff'
+        });
+        return;
+      }
+      const reader = new FileReader();
+      reader.onload = async (event) => {
+        const rawBase64 = event.target?.result as string;
+        try {
+          const compressed = await compressBase64Image(rawBase64);
+          setIncidenciaFotos(prev => [...prev, compressed]);
+        } catch (error) {
+          console.error("Compression failed, using raw base64 instead:", error);
+          setIncidenciaFotos(prev => [...prev, rawBase64]);
+        }
+      };
+      reader.readAsDataURL(file);
+    }
+  };
+
+  const handleRemoveIncidenciaFoto = (idxToRemove: number) => {
+    setIncidenciaFotos(prev => prev.filter((_, idx) => idx !== idxToRemove));
+  };
+
+  const handleSubmitIncidencia = () => {
+    if (!incidenciaTicketId) return;
+    const task = activeTaskList.find(t => t.id === incidenciaTicketId);
+    if (!task) return;
+
+    if (!incidenciaMotivo) {
+      Swal.fire({
+        icon: 'warning',
+        title: 'Seleccione una opción',
+        text: 'Por favor seleccione el motivo de la incidencia.',
+        background: '#0d1b2a',
+        color: '#fff',
+        confirmButtonColor: '#e11d48'
+      });
+      return;
+    }
+
+    if (incidenciaMotivo === 'Otros' && !incidenciaDetalle.trim()) {
+      Swal.fire({
+        icon: 'warning',
+        title: 'Explique el motivo',
+        text: 'Al seleccionar "Otros", debe escribir una breve explicación de la incidencia.',
+        background: '#0d1b2a',
+        color: '#fff',
+        confirmButtonColor: '#e11d48'
+      });
+      return;
+    }
+
+    const detalleFinal = incidenciaMotivo === 'Otros' ? incidenciaDetalle.trim() : '';
+
+    if (offlineSimulated) {
+      guardarLocalPendiente({
+        id: task.id,
+        hoja: task.hoja,
+        nuevoEstatus: 'REPROGRAMAR POR INCIDENCIA',
+        chofer: activeChofer,
+        lat: 19.3980,
+        lng: -99.2740,
+        fotos: incidenciaFotos,
+        incidenciaMotivo,
+        incidenciaDetalle: detalleFinal
+      });
+
+      Swal.fire({
+        icon: 'info',
+        title: 'Incidencia Resguardada',
+        text: 'Sin señal de internet. La incidencia se guardó localmente. Presiona Sincronizar al recuperar señal.',
+        background: '#0d1b2a',
+        color: '#fff'
+      });
+    } else {
+      actualizarEstatusChofer({
+        id: task.id,
+        hoja: task.hoja,
+        nuevoEstatus: 'REPROGRAMAR POR INCIDENCIA',
+        chofer: activeChofer,
+        lat: 19.3980,
+        lng: -99.2740,
+        fotos: incidenciaFotos,
+        incidenciaMotivo,
+        incidenciaDetalle: detalleFinal
+      });
+
+      Swal.fire({
+        icon: 'success',
+        title: 'Incidencia Reportada',
+        text: 'El pedido pasó a estatus REPROGRAMAR POR INCIDENCIA para que Logística le asigne nueva fecha.',
+        timer: 2000,
+        showConfirmButton: false,
+        background: '#0d1b2a',
+        color: '#fff'
+      });
+    }
+
+    setIncidenciaTicketId(null);
+    setIncidenciaMotivo('');
+    setIncidenciaDetalle('');
+    setIncidenciaFotos([]);
+  };
+
   return (
     <div className="space-y-6 max-w-md mx-auto">
       {/* Syncing loader indicator */}
@@ -562,13 +700,32 @@ export const Chofer: React.FC<{ lockedDriver?: string }> = ({ lockedDriver }) =>
 
                   {/* Actions buttons */}
                   {enRuta ? (
-                    <button 
-                      onClick={() => handleOpenFinalizar(t)}
-                      className="w-full bg-amber-600 hover:bg-amber-550 text-white font-bold py-3.5 rounded-xl text-xs uppercase tracking-widest transition shadow shadow-amber-950 cursor-pointer flex items-center justify-center gap-1.5"
-                    >
-                      <CheckCircle size={15} />
-                      Finalizar {esEntrega ? 'Entrega' : 'Recolección'}
-                    </button>
+                    esEntrega ? (
+                      <div className="grid grid-cols-2 gap-2.5">
+                        <button 
+                          onClick={() => handleOpenFinalizar(t)}
+                          className="w-full bg-amber-600 hover:bg-amber-500 text-white font-bold py-3.5 px-2 rounded-xl text-[11px] uppercase tracking-wider transition shadow shadow-amber-950 cursor-pointer flex items-center justify-center gap-1.5"
+                        >
+                          <CheckCircle size={15} className="shrink-0" />
+                          <span>Finalizar Entrega</span>
+                        </button>
+                        <button 
+                          onClick={() => handleOpenIncidencia(t)}
+                          className="w-full bg-rose-600 hover:bg-rose-500 text-white font-bold py-3.5 px-2 rounded-xl text-[11px] uppercase tracking-wider transition shadow shadow-rose-950 cursor-pointer flex items-center justify-center gap-1.5"
+                        >
+                          <AlertTriangle size={15} className="shrink-0" />
+                          <span>Reportar Incidencia</span>
+                        </button>
+                      </div>
+                    ) : (
+                      <button 
+                        onClick={() => handleOpenFinalizar(t)}
+                        className="w-full bg-amber-600 hover:bg-amber-550 text-white font-bold py-3.5 rounded-xl text-xs uppercase tracking-widest transition shadow shadow-amber-950 cursor-pointer flex items-center justify-center gap-1.5"
+                      >
+                        <CheckCircle size={15} />
+                        Finalizar Recolección
+                      </button>
+                    )
                   ) : (
                     <button 
                       onClick={() => handleStartRoute(t)}
@@ -583,6 +740,25 @@ export const Chofer: React.FC<{ lockedDriver?: string }> = ({ lockedDriver }) =>
             );
           })
         )}
+      </div>
+
+      {/* Discreet emergency insurance access at bottom so daily tasks remain the visual priority */}
+      <div className="pt-2 pb-4 flex justify-center">
+        <button
+          type="button"
+          onClick={() => {
+            const logHoyChofer = (kilometrajes || []).find(
+              k => k.chofer?.toLowerCase() === activeChofer.toLowerCase() && k.fecha === todayStr && k.unidadId
+            );
+            setSeguroUnidadId(logHoyChofer?.unidadId || unidades[0]?.id || '');
+            setPolizaCopiada(false);
+            setSeguroModalOpen(true);
+          }}
+          className="px-3.5 py-2 rounded-xl border border-slate-800/80 bg-slate-900/40 hover:bg-slate-900 text-slate-400 hover:text-slate-200 text-xs font-medium inline-flex items-center gap-2 transition cursor-pointer"
+        >
+          <Shield size={13} className="text-slate-500" />
+          <span>Seguro automotriz (emergencia vial)</span>
+        </button>
       </div>
 
       {/* FINALIZATION DETAILS FILLERS MODAL */}
@@ -704,6 +880,161 @@ export const Chofer: React.FC<{ lockedDriver?: string }> = ({ lockedDriver }) =>
                   className="w-full bg-rose-600 hover:bg-rose-500 text-white font-black py-3 rounded-lg text-xs uppercase tracking-widest shadow shadow-rose-950 transition cursor-pointer"
                 >
                   Confirmar Firma de Conclusión ✔️
+                </button>
+              </div>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* DELIVERY INCIDENCE REPORT MODAL */}
+      {incidenciaTicketId && (
+        <div 
+          onClick={(e) => { if (e.target === e.currentTarget) setIncidenciaTicketId(null); }}
+          className="fixed inset-0 z-50 flex justify-center items-start bg-black/75 backdrop-blur-sm p-4 overflow-y-auto cursor-pointer"
+        >
+          <div className="bg-slate-900 border border-rose-900/60 rounded-2xl w-full max-w-sm shadow-2xl p-5 mt-16 mb-8 md:my-8 cursor-default overflow-hidden flex flex-col max-h-[90vh]">
+            <div className="flex justify-between items-center pb-3 border-b border-slate-800 mb-4 shrink-0">
+              <h3 className="font-bold text-rose-400 text-xs uppercase tracking-widest flex items-center gap-1.5">
+                <AlertTriangle size={15} />
+                Reportar Incidencia: #{incidenciaTicketId}
+              </h3>
+              <button onClick={() => setIncidenciaTicketId(null)} className="text-slate-400 hover:text-slate-100 cursor-pointer">
+                <X size={18} />
+              </button>
+            </div>
+
+            <div className="space-y-4 overflow-y-auto flex-grow pr-1">
+              <div className="bg-rose-950/30 border border-rose-900/50 rounded-xl p-3 text-[11px] text-rose-200 leading-relaxed">
+                Seleccione el motivo por el cual no se pudo realizar la entrega. El pedido cambiará a estatus <strong>REPROGRAMAR POR INCIDENCIA</strong>.
+              </div>
+
+              <div className="space-y-2">
+                <label className="block text-[10px] font-bold text-slate-400 uppercase tracking-widest">
+                  Motivo de la Incidencia <span className="text-rose-400">*</span>
+                </label>
+                <div className="space-y-2">
+                  {INCIDENCIA_OPCIONES.map((opcion) => {
+                    const selected = incidenciaMotivo === opcion;
+                    return (
+                      <button
+                        key={opcion}
+                        type="button"
+                        onClick={() => {
+                          setIncidenciaMotivo(opcion);
+                          if (opcion !== 'Otros') {
+                            setIncidenciaDetalle('');
+                          }
+                        }}
+                        className={`w-full text-left px-3.5 py-3 rounded-xl border text-xs font-bold transition flex items-center justify-between cursor-pointer ${
+                          selected
+                            ? 'bg-rose-950/60 border-rose-500 text-white shadow-sm'
+                            : 'bg-slate-950/60 border-slate-800 text-slate-300 hover:border-slate-700 hover:bg-slate-800/40'
+                        }`}
+                      >
+                        <span>{opcion}</span>
+                        <span className={`w-4 h-4 rounded-full border flex items-center justify-center shrink-0 ${
+                          selected ? 'border-rose-400 bg-rose-500' : 'border-slate-600'
+                        }`}>
+                          {selected && <span className="w-1.5 h-1.5 rounded-full bg-white" />}
+                        </span>
+                      </button>
+                    );
+                  })}
+                </div>
+              </div>
+
+              {incidenciaMotivo === 'Otros' && (
+                <div className="animate-fade-in">
+                  <label className="block text-[10px] font-bold text-rose-300 uppercase tracking-widest mb-1.5">
+                    Explique el motivo de la incidencia <span className="text-rose-400">*</span>
+                  </label>
+                  <textarea 
+                    placeholder="Describa brevemente por qué no se pudo entregar el material..."
+                    value={incidenciaDetalle}
+                    onChange={(e) => setIncidenciaDetalle(e.target.value)}
+                    rows={3}
+                    required
+                    className="w-full bg-slate-950 border border-rose-800/70 text-slate-100 text-xs rounded-lg p-2.5 focus:outline-none focus:ring-1 focus:ring-rose-500 font-semibold"
+                  />
+                </div>
+              )}
+
+              {/* Optional Photo Evidence block */}
+              <div>
+                <label className="block text-[10px] font-bold text-slate-400 uppercase tracking-widest mb-1.5">
+                  Evidencia Fotográfica <span className="text-slate-500 font-normal">(Opcional)</span>
+                </label>
+                
+                <div className="bg-slate-950 border border-dashed border-slate-800 rounded-xl p-3.5 flex flex-col gap-3">
+                  {incidenciaFotos.length === 0 ? (
+                    <div className="flex flex-col items-center justify-center text-center py-2 gap-1.5">
+                      <Image size={26} className="text-slate-600" />
+                      <p className="text-[11px] text-slate-400 font-semibold">No es obligatorio tomar fotografía</p>
+                      <p className="text-[9px] text-slate-500">Si lo desea, puede adjuntar hasta 5 fotos de respaldo</p>
+                    </div>
+                  ) : (
+                    <div className="space-y-2">
+                      <div className="grid grid-cols-3 gap-2">
+                        {incidenciaFotos.map((pic, idx) => (
+                          <div key={idx} className="relative aspect-square border border-slate-800 rounded-lg overflow-hidden bg-slate-900">
+                            <img 
+                              src={pic} 
+                              alt={`Incidencia ${idx + 1}`} 
+                              className="w-full h-full object-cover" 
+                            />
+                            <button 
+                              type="button"
+                              onClick={() => handleRemoveIncidenciaFoto(idx)}
+                              className="absolute top-1 right-1 bg-rose-600/90 hover:bg-rose-500 text-white rounded-full p-1 cursor-pointer shadow-lg outline-none"
+                              title="Suprimir foto"
+                            >
+                              <X size={10} />
+                            </button>
+                            <span className="absolute bottom-1 left-1 bg-slate-950/80 text-[8px] text-slate-300 px-1 py-0.5 rounded font-mono">
+                              #{idx + 1}
+                            </span>
+                          </div>
+                        ))}
+                      </div>
+                      <p className="text-[10px] text-rose-400 font-bold text-right">
+                        {incidenciaFotos.length} de 5 fotos adjuntas
+                      </p>
+                    </div>
+                  )}
+
+                  {incidenciaFotos.length < 5 && (
+                    <div className="flex justify-center pt-1">
+                      <button 
+                        type="button"
+                        onClick={() => document.getElementById('incidenciaCameraInput')?.click()}
+                        className="bg-slate-800 hover:bg-slate-700 border border-slate-700 text-slate-200 text-xs font-bold px-4 py-2 rounded-lg cursor-pointer transition inline-flex items-center gap-1.5 shadow"
+                      >
+                        <Upload size={12} />
+                        {incidenciaFotos.length > 0 ? 'Tomar Otra Foto (Opcional)' : 'Tomar Foto (Opcional)'}
+                      </button>
+                    </div>
+                  )}
+                  
+                  <input 
+                    type="file" 
+                    id="incidenciaCameraInput" 
+                    accept="image/*" 
+                    capture="environment" 
+                    className="hidden" 
+                    onChange={handleIncidenciaFotoUpload} 
+                  />
+                </div>
+              </div>
+
+              <div className="pt-2 border-t border-slate-800">
+                <button 
+                  type="button"
+                  onClick={handleSubmitIncidencia}
+                  className="w-full bg-rose-600 hover:bg-rose-500 text-white font-black py-3 rounded-lg text-xs uppercase tracking-widest shadow shadow-rose-950 transition cursor-pointer flex items-center justify-center gap-1.5"
+                >
+                  <AlertTriangle size={14} />
+                  Confirmar Incidencia
                 </button>
               </div>
             </div>
@@ -851,6 +1182,133 @@ export const Chofer: React.FC<{ lockedDriver?: string }> = ({ lockedDriver }) =>
           </div>
         </div>
       )}
+
+      {/* READ-ONLY EMERGENCY INSURANCE MODAL */}
+      {seguroModalOpen && (() => {
+        const selectedUnit = unidades.find(u => u.id === seguroUnidadId) || unidades[0] || null;
+        const telLimpio = (selectedUnit?.telefonoSiniestros || '').replace(/[^\d+]/g, '');
+        return (
+          <div
+            onClick={(e) => { if (e.target === e.currentTarget) setSeguroModalOpen(false); }}
+            className="fixed inset-0 z-50 flex justify-center items-start bg-black/75 backdrop-blur-sm p-4 overflow-y-auto cursor-pointer"
+          >
+            <div className="bg-slate-900 border border-slate-800 rounded-2xl w-full max-w-sm shadow-2xl p-5 mt-20 mb-8 cursor-default space-y-4">
+              <div className="flex justify-between items-center pb-3 border-b border-slate-800">
+                <div className="flex items-center gap-2">
+                  <Shield size={16} className="text-teal-400" />
+                  <h3 className="font-bold text-slate-100 text-sm">Seguro Automotriz</h3>
+                </div>
+                <button
+                  type="button"
+                  onClick={() => setSeguroModalOpen(false)}
+                  className="text-slate-400 hover:text-slate-100 p-1 rounded-lg cursor-pointer"
+                >
+                  <X size={18} />
+                </button>
+              </div>
+
+              <div className="space-y-1.5 text-left">
+                <label className="block text-[11px] font-semibold text-slate-400">
+                  Unidad / Camioneta
+                </label>
+                <select
+                  value={selectedUnit?.id || ''}
+                  onChange={(e) => { setSeguroUnidadId(e.target.value); setPolizaCopiada(false); }}
+                  className="w-full bg-slate-950 border border-slate-800 text-slate-100 text-xs rounded-lg p-2.5 font-semibold focus:outline-none focus:ring-1 focus:ring-teal-500"
+                >
+                  {unidades.map(u => (
+                    <option key={u.id} value={u.id}>{u.id} · {u.placa}</option>
+                  ))}
+                </select>
+              </div>
+
+              {selectedUnit ? (
+                <div className="bg-slate-950 border border-slate-800 rounded-xl p-4 space-y-3 text-left text-xs">
+                  <div className="pb-2.5 border-b border-slate-800/80 space-y-0.5">
+                    <div className="text-[11px] text-slate-400">Vehículo y placas</div>
+                    <div className="font-bold text-slate-100">
+                      {selectedUnit.id} · Placa <span className="font-mono text-indigo-300">{selectedUnit.placa}</span>
+                    </div>
+                    {(selectedUnit.modelo || selectedUnit.anio || selectedUnit.numeroSerie) && (
+                      <div className="text-[11px] text-slate-400">
+                        {[selectedUnit.modelo, selectedUnit.anio, selectedUnit.numeroSerie ? `Serie: ${selectedUnit.numeroSerie}` : '']
+                          .filter(Boolean)
+                          .join(' · ')}
+                      </div>
+                    )}
+                  </div>
+
+                  {selectedUnit.aseguradora || selectedUnit.numeroPoliza || selectedUnit.telefonoSiniestros ? (
+                    <>
+                      <div className="grid grid-cols-1 gap-2.5">
+                        <div>
+                          <div className="text-[11px] text-slate-400">Aseguradora</div>
+                          <div className="font-semibold text-slate-100 text-sm">
+                            {selectedUnit.aseguradora || 'Sin registrar'}
+                          </div>
+                        </div>
+
+                        <div className="flex items-center justify-between gap-2">
+                          <div>
+                            <div className="text-[11px] text-slate-400">Número de Póliza</div>
+                            <div className="font-mono font-bold text-slate-100 text-sm">
+                              {selectedUnit.numeroPoliza || 'Sin registrar'}
+                            </div>
+                          </div>
+                          {selectedUnit.numeroPoliza && (
+                            <button
+                              type="button"
+                              onClick={() => {
+                                navigator.clipboard?.writeText(selectedUnit.numeroPoliza || '');
+                                setPolizaCopiada(true);
+                                setTimeout(() => setPolizaCopiada(false), 1800);
+                              }}
+                              className="px-2.5 py-1.5 bg-slate-800 hover:bg-slate-700 text-slate-200 rounded-lg text-[11px] font-semibold inline-flex items-center gap-1 cursor-pointer transition shrink-0"
+                            >
+                              <Copy size={11} />
+                              <span>{polizaCopiada ? 'Copiada' : 'Copiar'}</span>
+                            </button>
+                          )}
+                        </div>
+
+                        <div>
+                          <div className="text-[11px] text-slate-400">Fecha de Vencimiento</div>
+                          <div className="font-mono text-slate-200">
+                            {selectedUnit.fechaVencimientoSeguro || 'Sin registrar'}
+                          </div>
+                        </div>
+
+                        <div>
+                          <div className="text-[11px] text-slate-400">Teléfono de Siniestros</div>
+                          <div className="font-mono font-bold text-teal-400 text-sm">
+                            {selectedUnit.telefonoSiniestros || 'Sin registrar'}
+                          </div>
+                        </div>
+                      </div>
+
+                      {telLimpio && (
+                        <a
+                          href={`tel:${telLimpio}`}
+                          className="mt-2 w-full bg-teal-600 hover:bg-teal-500 text-white font-bold py-3 rounded-xl text-xs flex items-center justify-center gap-2 transition"
+                        >
+                          <Phone size={14} />
+                          <span>Llamar a Siniestros ({selectedUnit.telefonoSiniestros})</span>
+                        </a>
+                      )}
+                    </>
+                  ) : (
+                    <p className="text-slate-400 leading-relaxed py-2">
+                      Aún no hay datos de póliza capturados para esta unidad. En caso de requerir asistencia, comunícate con Administración.
+                    </p>
+                  )}
+                </div>
+              ) : (
+                <p className="text-xs text-slate-400 py-3">No hay unidades registradas en el catálogo.</p>
+              )}
+            </div>
+          </div>
+        );
+      })()}
     </div>
   );
 };

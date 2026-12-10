@@ -110,6 +110,37 @@ export const parseOrderDateTimeMs = (val?: string | Date): number | null => {
   return isNaN(parsed) ? null : parsed;
 };
 
+const NOMBRES_MES_MAP: { [k: string]: string } = {
+  '01': 'Enero', '02': 'Febrero', '03': 'Marzo', '04': 'Abril',
+  '05': 'Mayo', '06': 'Junio', '07': 'Julio', '08': 'Agosto',
+  '09': 'Septiembre', '10': 'Octubre', '11': 'Noviembre', '12': 'Diciembre'
+};
+
+export const extractOrderMonthKey = (p: Pedido | HistorialEntrega): string => {
+  const fechaBase = (p.fecha || p.dateenv || '').trim();
+  if (/^\d{4}-\d{2}/.test(fechaBase)) {
+    return fechaBase.substring(0, 7);
+  }
+  const m = fechaBase.match(/^(\d{4})[/-](\d{1,2})/);
+  if (m) {
+    return `${m[1]}-${m[2].padStart(2, '0')}`;
+  }
+  const ms = parseOrderDateTimeMs(fechaBase);
+  if (ms !== null) {
+    const d = new Date(ms);
+    return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}`;
+  }
+  return 'SIN-FECHA';
+};
+
+export const formatMonthLabel = (mesKey: string): string => {
+  if (!mesKey || mesKey === 'SIN-FECHA') return 'Sin fecha';
+  const parts = mesKey.split('-');
+  if (parts.length < 2) return mesKey;
+  const [yyyy, mm] = parts;
+  return `${NOMBRES_MES_MAP[mm] || mm} ${yyyy}`;
+};
+
 export const formatDurationHuman = (ms: number | null): string => {
   if (ms === null || isNaN(ms) || ms < 0) return '—';
   const totalMinutes = Math.round(ms / 60000);
@@ -384,29 +415,13 @@ export const computeDashboardMetrics = (
     pendientes: number;
   }>();
 
-  const nombresMes: { [k: string]: string } = {
-    '01': 'Enero', '02': 'Febrero', '03': 'Marzo', '04': 'Abril',
-    '05': 'Mayo', '06': 'Junio', '07': 'Julio', '08': 'Agosto',
-    '09': 'Septiembre', '10': 'Octubre', '11': 'Noviembre', '12': 'Diciembre'
-  };
-
   pedidos.forEach(p => {
-    const fechaBase = p.fecha || p.dateenv || '';
-    let mesKey = '2026-11';
-    if (/^\d{4}-\d{2}/.test(fechaBase)) {
-      mesKey = fechaBase.substring(0, 7);
-    } else {
-      const m = fechaBase.match(/^(\d{4})[/-](\d{1,2})/);
-      if (m) {
-        mesKey = `${m[1]}-${m[2].padStart(2, '0')}`;
-      }
-    }
+    const mesKey = extractOrderMonthKey(p);
 
     if (!mesesMap.has(mesKey)) {
-      const [yyyy, mm] = mesKey.split('-');
       mesesMap.set(mesKey, {
         mesKey,
-        nombreMes: `${nombresMes[mm] || mm} ${yyyy}`,
+        nombreMes: formatMonthLabel(mesKey),
         procesados: 0,
         finalizados: 0,
         pendientes: 0
@@ -429,8 +444,7 @@ export const computeDashboardMetrics = (
 
     pedidos.forEach(p => {
       if ((p.tienda || 'SIN SUCURSAL').trim().toUpperCase() === s.tienda.trim().toUpperCase()) {
-        const f = p.fecha || p.dateenv || '';
-        const mKey = f.length >= 7 ? f.substring(0, 7) : '2026-11';
+        const mKey = extractOrderMonthKey(p);
         if (monthCounts[mKey] !== undefined) {
           monthCounts[mKey]++;
         }

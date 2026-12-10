@@ -4,7 +4,7 @@
  */
 
 import React, { createContext, useContext, useState, useEffect, useRef } from 'react';
-import { Pedido, Recoleccion, ChoferConfig, ProveedorConfig, TiendaConfig, LogRuta, HistorialEntrega, HistorialRecoleccion, KilometrajeRegistro, UnidadConfig } from '../types';
+import { Pedido, Recoleccion, ChoferConfig, ProveedorConfig, TiendaConfig, LogRuta, HistorialEntrega, HistorialRecoleccion, KilometrajeRegistro, UnidadConfig, MantenimientoRegistro, CargaGasolina } from '../types';
 import { db } from '../lib/firebase';
 import { 
   collection, 
@@ -183,8 +183,15 @@ interface LogistikaContextType {
   historialRecolecciones: HistorialRecoleccion[];
   kilometrajes: KilometrajeRegistro[];
   unidades: UnidadConfig[];
-  
+  mantenimientosUnidades: MantenimientoRegistro[];
+  cargasGasolina: CargaGasolina[];
+
   guardarKilometrajeHoy: (chofer: string, fecha: string, base64Foto: string, unidadId?: string, kmValue?: number) => Promise<boolean>;
+  guardarUnidadFichaAdmin: (unit: UnidadConfig, previousId?: string) => Promise<{ success: boolean; error?: string; renamedLogs?: number; renamedMants?: number }>;
+  guardarMantenimientoUnidad: (registro: MantenimientoRegistro, actualizarUltimoServicio?: boolean) => Promise<{ success: boolean; error?: string }>;
+  eliminarMantenimientoUnidad: (id: string) => Promise<{ success: boolean; error?: string }>;
+  guardarCargaGasolina: (registro: CargaGasolina) => Promise<{ success: boolean; error?: string }>;
+  eliminarCargaGasolina: (id: string) => Promise<{ success: boolean; error?: string }>;
   guardarPedidoTienda: (p: Partial<Pedido> & { idTicket: string; esEdicion?: boolean; numInt?: string; entregaEnTienda?: boolean; direccionPegada?: string; captura?: string }) => { success: boolean; error?: string };
   verificarTicketExistente: (tienda: string, ticket: string) => boolean;
   guardarDictamenCompras: (data: { ticket: string; estatus: string; comprasObs: string; comprasUbic: string }) => { success: boolean; error?: string };
@@ -200,7 +207,7 @@ interface LogistikaContextType {
   liberarOrden: (payload: { chofer: string; fecha: string; idActual: string; hojaActual: 'ENTREGAS' | 'RECOLECCIONES' }) => { ok: boolean };
 
   obtenerTareasChofer: (nombre: string) => Array<any>;
-  actualizarEstatusChofer: (d: { id: string; hoja: 'DB_PEDIDOS' | 'DB_RECOLECCIONES'; fila?: number; nuevoEstatus: string; chofer: string; lat: number; lng: number; receptor?: string; fotos?: string[]; comentarioChofer?: string }) => string | boolean;
+  actualizarEstatusChofer: (d: { id: string; hoja: 'DB_PEDIDOS' | 'DB_RECOLECCIONES'; fila?: number; nuevoEstatus: string; chofer: string; lat: number; lng: number; receptor?: string; fotos?: string[]; comentarioChofer?: string; incidenciaMotivo?: string; incidenciaDetalle?: string }) => string | boolean;
   subirFotoDrive: (idPedido: string, base64Data: string | string[]) => string;
   obtenerEtaParaTicket: (chofer: string, idTicket: string, targetDate: string, startingNow?: boolean) => string;
   
@@ -385,6 +392,8 @@ export const LogistikaProvider: React.FC<{ children: React.ReactNode }> = ({ chi
   const [historialRecolecciones, setHistorialRecolecciones] = useState<HistorialRecoleccion[]>([]);
   const [kilometrajes, setKilometrajes] = useState<KilometrajeRegistro[]>([]);
   const [unidades, setUnidades] = useState<UnidadConfig[]>([]);
+  const [mantenimientosUnidades, setMantenimientosUnidades] = useState<MantenimientoRegistro[]>([]);
+  const [cargasGasolina, setCargasGasolina] = useState<CargaGasolina[]>([]);
   const [initialDataLoaded, setInitialDataLoaded] = useState<boolean>(false);
   const [offlineQueue, setOfflineQueue] = useState<any[]>(() => {
     const saved = localStorage.getItem('logistika_offline_queue');
@@ -522,7 +531,7 @@ export const LogistikaProvider: React.FC<{ children: React.ReactNode }> = ({ chi
     const unsubChoferes = onSnapshot(collection(db, 'choferes'), (snap) => {
       const list: ChoferConfig[] = [];
       snap.forEach(d => list.push({ ...d.data() as ChoferConfig, id: d.id }));
-      list.sort((a, b) => a.id.localeCompare(b.id));
+      list.sort((a, b) => a.id.localeCompare(b.id, undefined, { numeric: true }));
       setChoferes(list);
     }, (err) => handleFirestoreError(err, OperationType.LIST, 'choferes'));
 
@@ -571,6 +580,20 @@ export const LogistikaProvider: React.FC<{ children: React.ReactNode }> = ({ chi
       setUnidades(list);
     }, (err) => handleFirestoreError(err, OperationType.LIST, 'unidades'));
 
+    const unsubMantenimientos = onSnapshot(collection(db, 'mantenimientos_unidades'), (snap) => {
+      const list: MantenimientoRegistro[] = [];
+      snap.forEach(d => list.push({ ...d.data() as MantenimientoRegistro, id: d.id }));
+      list.sort((a, b) => (b.fecha || '').localeCompare(a.fecha || '') || (b.creadoEn || '').localeCompare(a.creadoEn || ''));
+      setMantenimientosUnidades(list);
+    }, (err) => handleFirestoreError(err, OperationType.LIST, 'mantenimientos_unidades'));
+
+    const unsubGasolina = onSnapshot(collection(db, 'cargas_gasolina'), (snap) => {
+      const list: CargaGasolina[] = [];
+      snap.forEach(d => list.push({ ...d.data() as CargaGasolina, id: d.id }));
+      list.sort((a, b) => (b.fecha || '').localeCompare(a.fecha || '') || (b.creadoEn || '').localeCompare(a.creadoEn || ''));
+      setCargasGasolina(list);
+    }, (err) => handleFirestoreError(err, OperationType.LIST, 'cargas_gasolina'));
+
     return () => {
       unsubPedidos();
       unsubRecs();
@@ -582,6 +605,8 @@ export const LogistikaProvider: React.FC<{ children: React.ReactNode }> = ({ chi
       unsubHistR();
       unsubKilometraje();
       unsubUnidades();
+      unsubMantenimientos();
+      unsubGasolina();
     };
   }, []);
 
@@ -1348,7 +1373,7 @@ export const LogistikaProvider: React.FC<{ children: React.ReactNode }> = ({ chi
       const esFechaHoy = fechaNorm === todayStr;
       const esActivoTransito = (estatusP === 'EN RUTA' || estatusP === 'CARGADO' || (estatusP === 'PROGRAMADO' && (!fechaNorm || fechaNorm <= todayStr)));
 
-      if (choferP === nombreB && estatusP !== 'FINALIZADO' && (esFechaHoy || esActivoTransito)) {
+      if (choferP === nombreB && estatusP !== 'FINALIZADO' && estatusP !== 'REPROGRAMAR POR INCIDENCIA' && (esFechaHoy || esActivoTransito)) {
         res.push({
           id: p.ticket,
           tienda: p.tienda,
@@ -1400,9 +1425,10 @@ export const LogistikaProvider: React.FC<{ children: React.ReactNode }> = ({ chi
     return res.sort((a, b) => a.orden - b.orden);
   };
 
-  const actualizarEstatusChofer = (d: { id: string; hoja: 'DB_PEDIDOS' | 'DB_RECOLECCIONES'; nuevoEstatus: string; chofer: string; lat: number; lng: number; receptor?: string; fotos?: string[]; comentarioChofer?: string }): string | boolean => {
+  const actualizarEstatusChofer = (d: { id: string; hoja: 'DB_PEDIDOS' | 'DB_RECOLECCIONES'; nuevoEstatus: string; chofer: string; lat: number; lng: number; receptor?: string; fotos?: string[]; comentarioChofer?: string; incidenciaMotivo?: string; incidenciaDetalle?: string }): string | boolean => {
     try {
       const ahora = getMexicoCityDateTimeStr();
+      const nuevoEstUpper = d.nuevoEstatus.toUpperCase();
 
       if (d.hoja === 'DB_PEDIDOS') {
         const docRef = doc(db, 'pedidos', d.id);
@@ -1411,17 +1437,28 @@ export const LogistikaProvider: React.FC<{ children: React.ReactNode }> = ({ chi
             const currentData = snap.data();
             const updateObj: any = {
               ...currentData,
-              estatus: d.nuevoEstatus.toUpperCase() as any,
-              receptor: (d.nuevoEstatus.toUpperCase() === 'FINALIZADO') ? d.receptor?.toUpperCase() : (currentData.receptor || '')
+              estatus: nuevoEstUpper as any,
+              receptor: (nuevoEstUpper === 'FINALIZADO') ? d.receptor?.toUpperCase() : (currentData.receptor || '')
             };
-            if (d.nuevoEstatus.toUpperCase() === 'FINALIZADO') {
+            if (nuevoEstUpper === 'FINALIZADO') {
               updateObj.fechaFinalizado = ahora;
+            }
+            if (nuevoEstUpper === 'REPROGRAMAR POR INCIDENCIA') {
+              updateObj.orden = null;
+              updateObj.incidenciaMotivo = d.incidenciaMotivo || '';
+              updateObj.incidenciaDetalle = d.incidenciaDetalle ? d.incidenciaDetalle.trim() : '';
+              updateObj.incidenciaFecha = ahora;
+              updateObj.incidenciaChofer = d.chofer;
+              if (d.fotos && d.fotos.length > 0) {
+                updateObj.incidenciaFotos = d.fotos;
+              }
+            } else {
+              if (d.fotos && d.fotos.length > 0) {
+                updateObj.fotos = d.fotos;
+              }
             }
             if (d.comentarioChofer && d.comentarioChofer.trim() !== '') {
               updateObj.comentarioChofer = d.comentarioChofer.trim();
-            }
-            if (d.fotos && d.fotos.length > 0) {
-              updateObj.fotos = d.fotos;
             }
             setDoc(docRef, updateObj).catch(e => handleFirestoreError(e, OperationType.WRITE, `pedidos/${d.id}`));
           }
@@ -1433,10 +1470,10 @@ export const LogistikaProvider: React.FC<{ children: React.ReactNode }> = ({ chi
             const currentData = snap.data();
             const updateObj: any = {
               ...currentData,
-              estatus: d.nuevoEstatus.toUpperCase() as any,
-              fechaReal: (d.nuevoEstatus.toUpperCase() === 'FINALIZADO' || d.nuevoEstatus.toUpperCase() === 'RECOLECTADO') ? ahora.split(' ')[0] : (currentData.fechaReal || '')
+              estatus: nuevoEstUpper as any,
+              fechaReal: (nuevoEstUpper === 'FINALIZADO' || nuevoEstUpper === 'RECOLECTADO') ? ahora.split(' ')[0] : (currentData.fechaReal || '')
             };
-            if (d.nuevoEstatus.toUpperCase() === 'FINALIZADO' || d.nuevoEstatus.toUpperCase() === 'RECOLECTADO') {
+            if (nuevoEstUpper === 'FINALIZADO' || nuevoEstUpper === 'RECOLECTADO') {
               updateObj.fechaFinalizado = ahora;
             }
             if (d.comentarioChofer && d.comentarioChofer.trim() !== '') {
@@ -1462,15 +1499,29 @@ export const LogistikaProvider: React.FC<{ children: React.ReactNode }> = ({ chi
         }
       });
 
-      const logId = `${d.id}_${d.chofer}_${d.nuevoEstatus.toUpperCase() === 'EN RUTA' ? 'iniciada' : 'finalizada'}`;
-      if (d.nuevoEstatus.toUpperCase() === 'EN RUTA') {
+      const logSuffix = nuevoEstUpper === 'EN RUTA'
+        ? 'iniciada'
+        : nuevoEstUpper === 'REPROGRAMAR POR INCIDENCIA'
+          ? 'incidencia'
+          : 'finalizada';
+      const logId = `${d.id}_${d.chofer}_${logSuffix}`;
+      if (nuevoEstUpper === 'EN RUTA') {
         setDoc(doc(db, 'logs', logId), {
           ticketId: d.id,
           chofer: d.chofer,
           horaInicio: ahora,
           ubicacionInicio: `${d.lat},${d.lng}`
         }).catch(e => handleFirestoreError(e, OperationType.WRITE, `logs/${logId}`));
-      } else if (d.nuevoEstatus.toUpperCase() === 'FINALIZADO' || d.nuevoEstatus.toUpperCase() === 'RECOLECTADO') {
+      } else if (nuevoEstUpper === 'REPROGRAMAR POR INCIDENCIA') {
+        setDoc(doc(db, 'logs', logId), {
+          ticketId: d.id,
+          chofer: d.chofer,
+          horaIncidencia: ahora,
+          ubicacionIncidencia: `${d.lat},${d.lng}`,
+          incidenciaMotivo: d.incidenciaMotivo || '',
+          incidenciaDetalle: d.incidenciaDetalle ? d.incidenciaDetalle.trim() : ''
+        }).catch(e => handleFirestoreError(e, OperationType.WRITE, `logs/${logId}`));
+      } else if (nuevoEstUpper === 'FINALIZADO' || nuevoEstUpper === 'RECOLECTADO') {
         const logQuery = logs.find(l => l.ticketId === d.id && l.chofer === d.chofer && !l.horaFin);
         if (logQuery) {
           const logRefId = logId;
@@ -1784,7 +1835,7 @@ export const LogistikaProvider: React.FC<{ children: React.ReactNode }> = ({ chi
 
     // Active deliveries
     pedidos.forEach(p => {
-      if (p.chofer?.trim().toUpperCase() === choferKey && normalizarFecha(p.dateenv || '') === targetDate) {
+      if (p.chofer?.trim().toUpperCase() === choferKey && normalizarFecha(p.dateenv || '') === targetDate && p.estatus !== 'REPROGRAMAR POR INCIDENCIA') {
         rutaUnificada.push({
           id: p.ticket,
           tipo: 'ENTREGA',
@@ -1906,11 +1957,20 @@ export const LogistikaProvider: React.FC<{ children: React.ReactNode }> = ({ chi
   };
 
   const agregarChofer = (nombre: string) => {
-    const nextId = String(choferes.length + 1);
+    const maxNumericId = choferes.reduce((max, c) => {
+      const parsed = parseInt(String(c.id), 10);
+      return !isNaN(parsed) && parsed > max ? parsed : max;
+    }, 0);
+    let candidate = maxNumericId + 1;
+    const existingIds = new Set(choferes.map(c => String(c.id)));
+    while (existingIds.has(String(candidate))) {
+      candidate++;
+    }
+    const nextId = String(candidate);
     const docRef = doc(db, 'choferes', nextId);
     setDoc(docRef, {
       id: nextId,
-      nombre,
+      nombre: nombre.trim(),
       lat: 19.367508,
       lng: -99.284752,
       ultimaUbicacion: ''
@@ -2148,7 +2208,9 @@ export const LogistikaProvider: React.FC<{ children: React.ReactNode }> = ({ chi
         lng: item.lng,
         receptor: item.receptor,
         fotos: item.fotos,
-        comentarioChofer: item.comentarioChofer
+        comentarioChofer: item.comentarioChofer,
+        incidenciaMotivo: item.incidenciaMotivo,
+        incidenciaDetalle: item.incidenciaDetalle
       });
     });
 
@@ -2187,8 +2249,9 @@ export const LogistikaProvider: React.FC<{ children: React.ReactNode }> = ({ chi
           await deleteDoc(doc(db, colName, d.id));
         }
         for (const item of nuevosDatos) {
-          const docId = String(item[keyField]).toUpperCase().trim().replace(/\//g, '-');
-          await setDoc(doc(db, colName, docId), item);
+          const rawKey = String(item[keyField]).trim().replace(/\//g, '-');
+          const docId = colName === 'unidades' ? rawKey : rawKey.toUpperCase();
+          await setDoc(doc(db, colName, docId), colName === 'unidades' ? { ...item, id: docId } : item);
         }
       };
 
@@ -2220,6 +2283,194 @@ export const LogistikaProvider: React.FC<{ children: React.ReactNode }> = ({ chi
     }
   };
 
+  const cleanPayload = <T extends Record<string, any>>(obj: T): Record<string, any> => {
+    const out: Record<string, any> = {};
+    Object.entries(obj).forEach(([k, v]) => {
+      if (v !== undefined) out[k] = v;
+    });
+    return out;
+  };
+
+  const guardarUnidadFichaAdmin = async (
+    unit: UnidadConfig,
+    previousId?: string
+  ): Promise<{ success: boolean; error?: string; renamedLogs?: number; renamedMants?: number }> => {
+    try {
+      const newId = String(unit.id || '').trim().replace(/\//g, '-');
+      if (!newId) {
+        return { success: false, error: 'El nombre o ID de la unidad es obligatorio.' };
+      }
+
+      const prevIdClean = previousId ? String(previousId).trim().replace(/\//g, '-') : newId;
+      const isRename = prevIdClean !== newId;
+
+      if (isRename) {
+        const collision = unidades.some(
+          u => u.id.trim().toLowerCase() === newId.toLowerCase() && u.id.trim() !== prevIdClean
+        );
+        if (collision) {
+          return { success: false, error: `Ya existe otra unidad registrada como "${newId}".` };
+        }
+      }
+
+      const sanitized = cleanPayload({ ...unit, id: newId });
+      await setDoc(doc(db, 'unidades', newId), sanitized, { merge: true });
+
+      let renamedLogs = 0;
+      let renamedMants = 0;
+
+      if (isRename) {
+        const oldDocRef = doc(db, 'unidades', prevIdClean);
+        const oldSnap = await getDoc(oldDocRef);
+        if (oldSnap.exists() && oldDocRef.id !== newId) {
+          await deleteDoc(oldDocRef);
+        }
+
+        const kmSnap = await getDocs(collection(db, 'kilometraje'));
+        let kmBatch = writeBatch(db);
+        let kmOps = 0;
+        for (const d of kmSnap.docs) {
+          const uId = String(d.data().unidadId || '').trim();
+          if (uId.toLowerCase() === prevIdClean.toLowerCase() && uId !== newId) {
+            kmBatch.update(d.ref, { unidadId: newId });
+            kmOps++;
+            renamedLogs++;
+            if (kmOps >= 400) {
+              await kmBatch.commit();
+              kmBatch = writeBatch(db);
+              kmOps = 0;
+            }
+          }
+        }
+        if (kmOps > 0) {
+          await kmBatch.commit();
+        }
+
+        const mantSnap = await getDocs(collection(db, 'mantenimientos_unidades'));
+        let mantBatch = writeBatch(db);
+        let mantOps = 0;
+        for (const d of mantSnap.docs) {
+          const uId = String(d.data().unidadId || '').trim();
+          if (uId.toLowerCase() === prevIdClean.toLowerCase() && uId !== newId) {
+            mantBatch.update(d.ref, { unidadId: newId });
+            mantOps++;
+            renamedMants++;
+            if (mantOps >= 400) {
+              await mantBatch.commit();
+              mantBatch = writeBatch(db);
+              mantOps = 0;
+            }
+          }
+        }
+        if (mantOps > 0) {
+          await mantBatch.commit();
+        }
+
+        const gasSnap = await getDocs(collection(db, 'cargas_gasolina'));
+        let gasBatch = writeBatch(db);
+        let gasOps = 0;
+        for (const d of gasSnap.docs) {
+          const uId = String(d.data().unidadId || '').trim();
+          if (uId.toLowerCase() === prevIdClean.toLowerCase() && uId !== newId) {
+            gasBatch.update(d.ref, { unidadId: newId, placa: unit.placa || d.data().placa || '' });
+            gasOps++;
+            renamedMants++;
+            if (gasOps >= 400) {
+              await gasBatch.commit();
+              gasBatch = writeBatch(db);
+              gasOps = 0;
+            }
+          }
+        }
+        if (gasOps > 0) {
+          await gasBatch.commit();
+        }
+      }
+
+      return { success: true, renamedLogs, renamedMants };
+    } catch (err: any) {
+      handleFirestoreError(err, OperationType.WRITE, `unidades/${unit.id}`);
+      return { success: false, error: err?.message || 'Error al guardar ficha de unidad.' };
+    }
+  };
+
+  const guardarMantenimientoUnidad = async (
+    registro: MantenimientoRegistro,
+    actualizarUltimoServicio: boolean = false
+  ): Promise<{ success: boolean; error?: string }> => {
+    try {
+      const docId = String(registro.id || `MNT-${Date.now()}`).trim().replace(/\//g, '-');
+      const nowStr = getMexicoCityDateTimeStr();
+      const payload = cleanPayload({
+        ...registro,
+        id: docId,
+        creadoEn: registro.creadoEn || nowStr
+      });
+      await setDoc(doc(db, 'mantenimientos_unidades', docId), payload, { merge: true });
+
+      if (actualizarUltimoServicio && registro.unidadId) {
+        const unitIdClean = String(registro.unidadId).trim().replace(/\//g, '-');
+        const existingUnit = unidades.find(u => u.id.trim().toLowerCase() === unitIdClean.toLowerCase());
+        const unitPatch: Record<string, any> = {
+          kmUltimoServicio: Number(registro.kilometraje) || 0,
+          fechaUltimoServicio: registro.fecha
+        };
+        if (existingUnit) {
+          await setDoc(doc(db, 'unidades', existingUnit.id), unitPatch, { merge: true });
+        } else {
+          await setDoc(doc(db, 'unidades', unitIdClean), unitPatch, { merge: true });
+        }
+      }
+      return { success: true };
+    } catch (err: any) {
+      handleFirestoreError(err, OperationType.WRITE, `mantenimientos_unidades/${registro.id}`);
+      return { success: false, error: err?.message || 'Error al guardar mantenimiento.' };
+    }
+  };
+
+  const eliminarMantenimientoUnidad = async (id: string): Promise<{ success: boolean; error?: string }> => {
+    try {
+      await deleteDoc(doc(db, 'mantenimientos_unidades', id));
+      return { success: true };
+    } catch (err: any) {
+      handleFirestoreError(err, OperationType.DELETE, `mantenimientos_unidades/${id}`);
+      return { success: false, error: err?.message || 'Error al eliminar registro.' };
+    }
+  };
+
+  const guardarCargaGasolina = async (registro: CargaGasolina): Promise<{ success: boolean; error?: string }> => {
+    try {
+      const docId = String(registro.id || `GAS-${Date.now()}`).trim().replace(/\//g, '-');
+      const nowStr = getMexicoCityDateTimeStr();
+      const litros = Number(registro.litros) || 0;
+      const monto = Number(registro.monto) || 0;
+      const precioLitro = litros > 0 ? Number((monto / litros).toFixed(2)) : 0;
+      const payload = cleanPayload({
+        ...registro,
+        id: docId,
+        litros,
+        monto,
+        precioLitro,
+        creadoEn: registro.creadoEn || nowStr
+      });
+      await setDoc(doc(db, 'cargas_gasolina', docId), payload, { merge: true });
+      return { success: true };
+    } catch (err: any) {
+      handleFirestoreError(err, OperationType.WRITE, `cargas_gasolina/${registro.id}`);
+      return { success: false, error: err?.message || 'Error al guardar carga de gasolina.' };
+    }
+  };
+
+  const eliminarCargaGasolina = async (id: string): Promise<{ success: boolean; error?: string }> => {
+    try {
+      await deleteDoc(doc(db, 'cargas_gasolina', id));
+      return { success: true };
+    } catch (err: any) {
+      handleFirestoreError(err, OperationType.DELETE, `cargas_gasolina/${id}`);
+      return { success: false, error: err?.message || 'Error al eliminar carga de gasolina.' };
+    }
+  };
+
   return (
     <LogistikaContext.Provider value={{
       pedidos,
@@ -2232,8 +2483,15 @@ export const LogistikaProvider: React.FC<{ children: React.ReactNode }> = ({ chi
       historialRecolecciones,
       kilometrajes,
       unidades,
+      mantenimientosUnidades,
+      cargasGasolina,
       
       guardarKilometrajeHoy,
+      guardarUnidadFichaAdmin,
+      guardarMantenimientoUnidad,
+      eliminarMantenimientoUnidad,
+      guardarCargaGasolina,
+      eliminarCargaGasolina,
       
       guardarPedidoTienda,
       verificarTicketExistente,

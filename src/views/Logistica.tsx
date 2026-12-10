@@ -6,8 +6,9 @@
 import React, { useState } from 'react';
 import { useLogistika, formatedDisplayDate, formatedDisplayDateTime, normalizarFecha } from '../context/LogistikaContext';
 import { Pedido, Recoleccion, ChoferConfig, ProveedorConfig, TiendaConfig, UnidadConfig } from '../types';
-import { Truck, MapPin, Search, Plus, Settings, Eye, Clock, Calendar, CheckCircle2, ChevronRight, X, Edit2, Trash2, Camera, FileText, Fuel, DollarSign } from 'lucide-react';
+import { Truck, MapPin, Search, Plus, Settings, Eye, Clock, Calendar, CheckCircle2, ChevronRight, X, Edit2, Trash2, Camera, FileText, Fuel, DollarSign, AlertTriangle } from 'lucide-react';
 import Swal from 'sweetalert2';
+import { ControlGasolina } from '../components/ControlGasolina';
 
 export const Logistica: React.FC = () => {
   const {
@@ -17,7 +18,9 @@ export const Logistica: React.FC = () => {
     proveedores,
     tiendas,
     unidades,
+    cargasGasolina,
     reemplazarTablaDirecta,
+    guardarUnidadFichaAdmin,
     guardarServicioConOrden,
     obtenerSiguienteOrdenGlobal,
     crearNuevaRecoleccion,
@@ -28,7 +31,7 @@ export const Logistica: React.FC = () => {
     agregarTienda, editarTienda, eliminarTienda
   } = useLogistika();
 
-  const [activeTab, setActiveTab] = useState<'ENTREGAS' | 'RECOLECCIONES'>('ENTREGAS');
+  const [activeTab, setActiveTab] = useState<'ENTREGAS' | 'RECOLECCIONES' | 'GASOLINA'>('ENTREGAS');
   const [buscar, setBuscar] = useState('');
 
   // Settings dropdown
@@ -78,7 +81,7 @@ export const Logistica: React.FC = () => {
   // Filtering list based on sheet logic
   const displayPedidos = pedidos.filter(p => {
     // Only matching pending logistics statuses
-    const estatusPermitidos = ["CARGADO", "ENTREGA INMEDIATA", "REVISADO", "PROGRAMADO", "EN RUTA", "FINALIZADO", "EN PROCESO / COMPRA", "PARCIAL", "PENDIENTE"];
+    const estatusPermitidos = ["CARGADO", "ENTREGA INMEDIATA", "REVISADO", "PROGRAMADO", "EN RUTA", "FINALIZADO", "EN PROCESO / COMPRA", "PARCIAL", "PENDIENTE", "REPROGRAMAR POR INCIDENCIA"];
     return estatusPermitidos.includes(p.estatus.toUpperCase());
   }).filter(p => {
     const q = buscar.toLowerCase();
@@ -103,7 +106,7 @@ export const Logistica: React.FC = () => {
     setSelectedPedido(p);
     setEditFechaEnvio(p.dateenv || '');
     setEditChofer(p.chofer || '');
-    setEditEstatusLog(p.estatus);
+    setEditEstatusLog(p.estatus === 'REPROGRAMAR POR INCIDENCIA' ? 'PROGRAMADO' : p.estatus);
     setEditOrden(p.orden || '');
     setEditObsLog(p.obsLogistica || '');
     setEntregasModalOpen(true);
@@ -125,7 +128,7 @@ export const Logistica: React.FC = () => {
     e.preventDefault();
     if (!selectedPedido) return;
 
-    if (editEstatusLog !== 'REVISADO' && (!editChofer || !editFechaEnvio)) {
+    if (editEstatusLog !== 'REVISADO' && editEstatusLog !== 'REPROGRAMAR POR INCIDENCIA' && (!editChofer || !editFechaEnvio)) {
       alert('Chofer y Fecha de Envío son obligatorios para programar la entrega');
       return;
     }
@@ -309,10 +312,13 @@ export const Logistica: React.FC = () => {
         rendimiento: Number(catalogsNewRendimiento) || 10.0,
         combustiblePrecio: Number(catalogsNewPrecioCombustible) || 24.50
       };
-      const res = reemplazarTablaDirecta('DB_UNIDADES', [...unidades, newU]);
-      if (res.success) {
-        Swal.fire({ icon: 'success', title: 'Unidad Creada', text: 'Se ha añadido la nueva unidad.', background: '#0d1b2a', color: '#fff', timer: 1500 });
-      }
+      guardarUnidadFichaAdmin(newU).then(res => {
+        if (res.success) {
+          Swal.fire({ icon: 'success', title: 'Unidad Creada', text: 'Se ha añadido la nueva unidad.', background: '#0d1b2a', color: '#fff', timer: 1500 });
+        } else {
+          Swal.fire('Error', res.error || 'No se pudo crear la unidad.', 'error');
+        }
+      });
     }
 
     setCatalogsNewName('');
@@ -355,16 +361,29 @@ export const Logistica: React.FC = () => {
     } else if (activeCatalog === 'UNIDADES') {
       const originalId = unidades[idx].id;
       const updatedU: UnidadConfig = {
+        ...unidades[idx],
         id: catalogsNewName.trim() || originalId,
         placa: catalogsNewPlaca.trim(),
         rendimiento: Number(catalogsNewRendimiento) || 10.0,
         combustiblePrecio: Number(catalogsNewPrecioCombustible) || 24.50
       };
-      const nuevas = unidades.map((u, i) => i === idx ? updatedU : u);
-      const res = reemplazarTablaDirecta('DB_UNIDADES', nuevas);
-      if (res.success) {
-        Swal.fire({ icon: 'success', title: 'Unidad Actualizada', text: 'Se ha guardado los cambios del vehículo.', background: '#0d1b2a', color: '#fff', timer: 1500 });
-      }
+      guardarUnidadFichaAdmin(updatedU, originalId).then(res => {
+        if (res.success) {
+          const moved = (res.renamedLogs || 0) + (res.renamedMants || 0);
+          Swal.fire({
+            icon: 'success',
+            title: 'Unidad Actualizada',
+            text: updatedU.id !== originalId
+              ? `Se actualizó el vehículo y ${moved} registros históricos.`
+              : 'Se han guardado los cambios del vehículo.',
+            background: '#0d1b2a',
+            color: '#fff',
+            timer: updatedU.id !== originalId ? 2200 : 1500
+          });
+        } else {
+          Swal.fire('Error', res.error || 'No se pudo actualizar la unidad.', 'error');
+        }
+      });
     }
 
     setCatalogsNewName('');
@@ -432,7 +451,7 @@ export const Logistica: React.FC = () => {
         </div>
 
         {/* Adjustments floating toggle bar */}
-        <div className="flex items-center gap-3 w-full md:w-auto">
+        <div className="flex flex-wrap items-center gap-3 w-full md:w-auto">
           {activeTab === 'RECOLECCIONES' && (
             <button 
               onClick={handleOpenNuevaRecLog}
@@ -443,10 +462,28 @@ export const Logistica: React.FC = () => {
             </button>
           )}
 
-          <div className="relative w-full md:w-auto">
+          <button
+            type="button"
+            onClick={() => { setActiveTab('GASOLINA'); setShowSettings(false); setBuscar(''); }}
+            className={`font-bold py-2.5 px-3.5 rounded-lg flex items-center justify-center gap-1.5 transition text-xs uppercase cursor-pointer whitespace-nowrap shrink-0 border ${
+              activeTab === 'GASOLINA'
+                ? 'bg-amber-600 text-white border-amber-500 shadow shadow-amber-950/30'
+                : 'bg-slate-850 hover:bg-slate-800 border-slate-700 hover:text-amber-400 text-slate-300'
+            }`}
+          >
+            <Fuel size={15} />
+            <span>Gasolina</span>
+            <span className={`ml-0.5 px-1.5 py-0.5 text-[10px] font-bold rounded-full ${
+              activeTab === 'GASOLINA' ? 'bg-white/20 text-white' : 'bg-slate-900 text-slate-400'
+            }`}>
+              {cargasGasolina.length}
+            </span>
+          </button>
+
+          <div className="relative flex-1 md:flex-initial">
             <button 
               onClick={() => setShowSettings(!showSettings)}
-              className="bg-slate-850 hover:bg-slate-800 border border-slate-700 hover:text-teal-400 text-slate-300 font-bold p-2.5 rounded-lg flex items-center justify-center gap-1.5 transition text-xs uppercase w-full md:w-auto cursor-pointer"
+              className="bg-slate-850 hover:bg-slate-800 border border-slate-700 hover:text-teal-400 text-slate-300 font-bold p-2.5 rounded-lg flex items-center justify-center gap-1.5 transition text-xs uppercase w-full md:w-auto cursor-pointer whitespace-nowrap"
             >
               <Settings size={15} />
               🔧 Catálogos
@@ -488,20 +525,24 @@ export const Logistica: React.FC = () => {
         </div>
       </div>
 
-      {/* FILTER SEARCH INPUT */}
-      <div className="relative">
-        <Search className="absolute left-3 top-1/2 -translate-y-1/2 text-slate-400" size={17} />
-        <input 
-          type="text" 
-          placeholder={`Buscar en ${activeTab.toLowerCase()}...`}
-          value={buscar}
-          onChange={(e) => setBuscar(e.target.value)}
-          className="w-full bg-slate-900 border border-slate-800 focus:border-teal-500 text-slate-100 rounded-xl py-3 pl-11 pr-4 text-xs focus:outline-none"
-        />
-      </div>
+      {/* FILTER SEARCH INPUT (Only for Entregas & Recolecciones) */}
+      {activeTab !== 'GASOLINA' && (
+        <div className="relative">
+          <Search className="absolute left-3 top-1/2 -translate-y-1/2 text-slate-400" size={17} />
+          <input 
+            type="text" 
+            placeholder={`Buscar en ${activeTab.toLowerCase()}...`}
+            value={buscar}
+            onChange={(e) => setBuscar(e.target.value)}
+            className="w-full bg-slate-900 border border-slate-800 focus:border-teal-500 text-slate-100 rounded-xl py-3 pl-11 pr-4 text-xs focus:outline-none"
+          />
+        </div>
+      )}
 
       {/* RENDER DYNAMIC LIST VIEW FOR ACTIVE TAB */}
-      {activeTab === 'ENTREGAS' ? (
+      {activeTab === 'GASOLINA' ? (
+        <ControlGasolina rol="LOGISTICA" />
+      ) : activeTab === 'ENTREGAS' ? (
         <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-6">
           {displayPedidos.length === 0 ? (
             <div className="col-span-full py-16 text-center text-slate-400 text-xs bg-slate-900/10 border border-dashed border-slate-800 rounded-xl">
@@ -530,6 +571,7 @@ export const Logistica: React.FC = () => {
                         p.estatus === 'PROGRAMADO' ? 'bg-amber-950 text-amber-500 border border-amber-900/60' :
                         p.estatus === 'EN RUTA' ? 'bg-teal-950 text-teal-400 border border-teal-900' :
                         p.estatus === 'FINALIZADO' ? 'bg-emerald-950 text-emerald-400 border border-emerald-900' :
+                        p.estatus === 'REPROGRAMAR POR INCIDENCIA' ? 'bg-rose-950 text-rose-400 border border-rose-800' :
                         'bg-slate-800 text-slate-400 border border-slate-700'
                       }`}>
                         {p.estatus}
@@ -585,6 +627,28 @@ export const Logistica: React.FC = () => {
                       <p className="text-[11px] italic text-slate-400 bg-slate-950/20 p-2 border-l-2 border-slate-705 whitespace-pre-wrap break-words">
                         💡 {p.obsLogistica}
                       </p>
+                    )}
+
+                    {p.incidenciaMotivo && (
+                      <div className="bg-rose-950/30 border border-rose-800/70 rounded-lg p-2.5 text-[11px] space-y-1">
+                        <div className="flex items-center justify-between gap-2 text-rose-400">
+                          <span className="font-extrabold uppercase tracking-wider text-[9px] flex items-center gap-1">
+                            <AlertTriangle size={11} /> Incidencia en Entrega
+                          </span>
+                          {p.incidenciaFecha && (
+                            <span className="font-mono text-[9px] text-rose-300/80">{formatedDisplayDateTime(p.incidenciaFecha)}</span>
+                          )}
+                        </div>
+                        <p className="font-bold text-rose-200">{p.incidenciaMotivo}</p>
+                        {p.incidenciaDetalle && (
+                          <p className="text-rose-100/90 bg-slate-950/60 p-1.5 rounded italic whitespace-pre-wrap break-words">
+                            {p.incidenciaDetalle}
+                          </p>
+                        )}
+                        {p.incidenciaChofer && (
+                          <p className="text-[10px] text-rose-300/80">Reportó: <span className="font-semibold">{p.incidenciaChofer}</span></p>
+                        )}
+                      </div>
                     )}
 
                     {(p.receptor || p.fechaFinalizado || p.comentarioChofer) && (
@@ -690,6 +754,50 @@ export const Logistica: React.FC = () => {
                           }}
                           title="Ver Evidencias de Entrega (Chofer)"
                           className="p-2 bg-emerald-950 hover:bg-emerald-900 border border-emerald-900/60 text-emerald-400 rounded-lg transition cursor-pointer"
+                        >
+                          <Camera size={14} />
+                        </button>
+                      )}
+                      {p.incidenciaFotos && p.incidenciaFotos.length > 0 && (
+                        <button 
+                          onClick={() => {
+                            const pics = p.incidenciaFotos || [];
+                            Swal.fire({
+                              title: `Fotos de Incidencia: #${p.ticket}`,
+                              html: `
+                                <div class="space-y-3">
+                                  <p class="text-xs text-rose-300">Motivo: <strong>${p.incidenciaMotivo || ''}</strong></p>
+                                  <div class="grid grid-cols-2 gap-2 max-h-96 overflow-y-auto p-1">
+                                    ${pics.map((f, i) => `
+                                      <div class="relative border border-rose-900/60 rounded-lg overflow-hidden bg-slate-950 aspect-[4/3] group">
+                                        <img src="${f}" class="w-full h-full object-cover cursor-pointer hover:scale-105 transition duration-200" onclick="window.customShowFullPhoto('${f}')" />
+                                        <span class="absolute bottom-1 left-1 bg-slate-950/80 text-[9px] px-1.5 py-0.5 rounded text-rose-300 font-mono">#${i + 1}</span>
+                                      </div>
+                                    `).join('')}
+                                  </div>
+                                </div>
+                              `,
+                              background: '#0d1b2a',
+                              color: '#fff',
+                              confirmButtonColor: '#e11d48',
+                              confirmButtonText: 'Cerrar',
+                              didOpen: () => {
+                                (window as any).customShowFullPhoto = (src: string) => {
+                                  Swal.fire({
+                                    title: 'Foto de Incidencia Ampliada',
+                                    imageUrl: src,
+                                    imageAlt: 'Foto de Incidencia',
+                                    background: '#0d1b2a',
+                                    color: '#fff',
+                                    confirmButtonColor: '#e11d48',
+                                    confirmButtonText: 'Atrás'
+                                  });
+                                };
+                              }
+                            });
+                          }}
+                          title="Ver Fotos de Incidencia (Chofer)"
+                          className="p-2 bg-rose-950 hover:bg-rose-900 border border-rose-800/70 text-rose-400 rounded-lg transition cursor-pointer"
                         >
                           <Camera size={14} />
                         </button>
@@ -909,6 +1017,18 @@ export const Logistica: React.FC = () => {
             </div>
 
             <form onSubmit={handleEntregaSave} className="p-6 space-y-4 overflow-y-auto flex-grow">
+              {selectedPedido.incidenciaMotivo && (
+                <div className="bg-rose-950/40 border border-rose-800/70 rounded-xl p-3 text-xs space-y-1">
+                  <div className="flex items-center gap-1.5 text-rose-400 font-extrabold uppercase text-[10px] tracking-wider">
+                    <AlertTriangle size={13} /> Incidencia Previa Reportada
+                  </div>
+                  <p className="text-rose-200 font-bold">{selectedPedido.incidenciaMotivo}</p>
+                  {selectedPedido.incidenciaDetalle && (
+                    <p className="text-rose-100/90 text-[11px] italic">{selectedPedido.incidenciaDetalle}</p>
+                  )}
+                </div>
+              )}
+
               <div className="grid grid-cols-2 gap-4">
                 <div>
                   <label className="block text-xs font-bold text-slate-400 uppercase tracking-wide mb-1.5 font-bold">Fecha Envío</label>
@@ -950,6 +1070,7 @@ export const Logistica: React.FC = () => {
                   >
                     <option value="REVISADO">REVISADO</option>
                     <option value="PROGRAMADO">PROGRAMADO</option>
+                    <option value="REPROGRAMAR POR INCIDENCIA">REPROGRAMAR POR INCIDENCIA</option>
                   </select>
                 </div>
 

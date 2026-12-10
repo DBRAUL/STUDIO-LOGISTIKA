@@ -162,11 +162,15 @@ export const procesarDatosAuditoria = (
     odoFinal: number;
   }[] = [...BASELINE_AUDITORIA_2026];
 
-  // Map unit id to plate and vehicle rendimiento
+  // Map unit id to plate and vehicle rendimiento (case-insensitive)
   const unitMap: { [id: string]: UnidadConfig } = {};
   unidades.forEach(u => {
     unitMap[u.id] = u;
-    if (u.placa) unitMap[u.placa] = u;
+    unitMap[u.id.trim().toLowerCase()] = u;
+    if (u.placa) {
+      unitMap[u.placa] = u;
+      unitMap[u.placa.trim().toLowerCase()] = u;
+    }
   });
 
   // 2. Extract any post-baseline records from live `kilometrajes`
@@ -176,7 +180,7 @@ export const procesarDatosAuditoria = (
     if (!k.fecha || k.kmValue === undefined || k.kmValue === null) return;
     // Check if after baseline period
     if (k.fecha > '2026-09-18') {
-      const key = `${k.unidadId || k.chofer}`;
+      const key = `${(k.unidadId || k.chofer || '').trim().toLowerCase()}`;
       if (!liveByUnit[key]) liveByUnit[key] = [];
       liveByUnit[key].push(k);
     }
@@ -192,7 +196,11 @@ export const procesarDatosAuditoria = (
       if (diff > 0 && diff < 3000) {
         const mesKey = (curr.fecha || '').substring(0, 7);
         const choferName = curr.chofer || prev.chofer || 'Operador';
-        const u = unitMap[curr.unidadId || ''] || unitMap[prev.unidadId || ''];
+        const u =
+          unitMap[curr.unidadId || ''] ||
+          unitMap[(curr.unidadId || '').trim().toLowerCase()] ||
+          unitMap[prev.unidadId || ''] ||
+          unitMap[(prev.unidadId || '').trim().toLowerCase()];
         const placa = u?.placa || curr.unidadId || 'Unidad';
 
         // Check if entry already exists in entries for that month/chofer
@@ -402,7 +410,29 @@ export const procesarDatosAuditoria = (
 /**
  * Generate UTF-8 CSV with BOM for universal Excel compatibility
  */
-export const exportarAuditoriaCSV = (datos: AuditoriaProcesada, tituloPeriodo: string) => {
+export interface ResumenGasolinaRealExport {
+  totalRecargas: number;
+  totalLitrosReales: number;
+  totalMontoReal: number;
+  precioPromReal: number;
+  diferenciaMxn: number;
+  filas: Array<{
+    unidadId: string;
+    placa: string;
+    recargas: number;
+    litrosReales: number;
+    precioPromReal: number;
+    costoEstMxn: number;
+    gastoRealMxn: number;
+    diferenciaMxn: number;
+  }>;
+}
+
+export const exportarAuditoriaCSV = (
+  datos: AuditoriaProcesada,
+  tituloPeriodo: string,
+  gasolinaReal?: ResumenGasolinaRealExport
+) => {
   const lines: string[] = [];
 
   // BOM for Excel
@@ -420,8 +450,14 @@ export const exportarAuditoriaCSV = (datos: AuditoriaProcesada, tituloPeriodo: s
   lines.push(`Total de Viajes / Recorridos,${datos.kpis.totalViajes}`);
   lines.push(`Promedio por Viaje,${datos.kpis.promedioPorViaje} km`);
   lines.push(`Consumo Estimado,${datos.kpis.consumoEstLitros} L`);
-  lines.push(`Gasto Total Combustible,$${datos.kpis.gastoCombustibleTotal} MXN`);
-  lines.push(`Costo Promedio Gasolina,$${datos.kpis.costoPorLitroPonderado} MXN/L`);
+  lines.push(`Gasto Estimado Combustible,$${datos.kpis.gastoCombustibleTotal} MXN`);
+  lines.push(`Costo Promedio Estimado Gasolina,$${datos.kpis.costoPorLitroPonderado} MXN/L`);
+  if (gasolinaReal && gasolinaReal.totalRecargas > 0) {
+    lines.push(`Recargas Reales Registradas,${gasolinaReal.totalRecargas}`);
+    lines.push(`Litros Reales Cargados,${gasolinaReal.totalLitrosReales.toFixed(2)} L`);
+    lines.push(`Gasto Real Pagado,$${gasolinaReal.totalMontoReal.toFixed(2)} MXN`);
+    lines.push(`Diferencia Real vs Estimado,$${gasolinaReal.diferenciaMxn.toFixed(2)} MXN`);
+  }
   lines.push('');
 
   // 2. Resumen por Chofer y Unidad
@@ -448,6 +484,16 @@ export const exportarAuditoriaCSV = (datos: AuditoriaProcesada, tituloPeriodo: s
   datos.desgloseDetallado.forEach(d => {
     lines.push(`"${d.nombreMes}","${d.chofer}","${d.placa}",${d.viajes},${d.kmsRecorridos},${d.consumoEstLitros},${d.precioMes},${d.costoEstMxn}`);
   });
+
+  if (gasolinaReal && gasolinaReal.filas.length > 0) {
+    lines.push('');
+    lines.push('--- 4. CONTROL REAL DE GASOLINA VS ESTIMADO ---');
+    lines.push('Unidad,Placa,Cargas,Litros Reales,Precio Prom Real/L,Costo Est. (MXN),Gasto Real Pagado (MXN),Variacion Real vs Est. (MXN)');
+    gasolinaReal.filas.forEach(f => {
+      lines.push(`"${f.unidadId}","${f.placa}",${f.recargas},${f.litrosReales.toFixed(2)},${f.precioPromReal.toFixed(2)},${f.costoEstMxn.toFixed(2)},${f.gastoRealMxn.toFixed(2)},${f.diferenciaMxn.toFixed(2)}`);
+    });
+    lines.push(`TOTALES,,${gasolinaReal.totalRecargas},${gasolinaReal.totalLitrosReales.toFixed(2)},${gasolinaReal.precioPromReal.toFixed(2)},${datos.kpis.gastoCombustibleTotal.toFixed(2)},${gasolinaReal.totalMontoReal.toFixed(2)},${gasolinaReal.diferenciaMxn.toFixed(2)}`);
+  }
 
   const csvContent = BOM + lines.join('\r\n');
   const blob = new Blob([csvContent], { type: 'text/csv;charset=utf-8;' });

@@ -167,7 +167,7 @@ export const Compras: React.FC = () => {
     if (p.ticket.toUpperCase().startsWith('REC-') && p.tienda.toUpperCase() === 'LOGISTICA') return false;
     
     // Inclusion criteria: Allowed statuses inside purchasing
-    const permitidos = ["CARGADO", "PENDIENTE", "EN PROCESO / COMPRA", "PARCIAL", "ENTREGA INMEDIATA", "PROGRAMADO", "EN RUTA", "REVISADO"];
+    const permitidos = ["CARGADO", "PENDIENTE", "EN PROCESO / COMPRA", "PARCIAL", "ENTREGA INMEDIATA", "PROGRAMADO", "EN RUTA", "REVISADO", "REPROGRAMAR POR INCIDENCIA"];
     return permitidos.includes(p.estatus.toUpperCase());
   });
 
@@ -413,6 +413,7 @@ export const Compras: React.FC = () => {
                           p.estatus === 'PENDIENTE' ? 'bg-amber-950 text-amber-400 border border-amber-905' :
                           p.estatus === 'PROGRAMADO' ? 'bg-amber-950 text-amber-450 border border-amber-900' :
                           p.estatus === 'REVISADO' ? 'bg-emerald-950 text-emerald-400 border border-emerald-900' :
+                          p.estatus === 'REPROGRAMAR POR INCIDENCIA' ? 'bg-rose-950 text-rose-400 border border-rose-800' :
                           'bg-slate-800 text-slate-400 border border-slate-700'
                         }`}>
                           {p.estatus}

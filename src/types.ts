@@ -13,7 +13,7 @@ export interface Pedido {
   ref: string; // Col G
   tipo: string; // Col H (Todo el Ticket | Entrega Parcial)
   obs: string; // Col I
-  estatus: 'CARGADO' | 'PENDIENTE' | 'EN PROCESO / COMPRA' | 'PARCIAL' | 'ENTREGA INMEDIATA' | 'REVISADO' | 'PROGRAMADO' | 'EN RUTA' | 'FINALIZADO'; // Col J
+  estatus: 'CARGADO' | 'PENDIENTE' | 'EN PROCESO / COMPRA' | 'PARCIAL' | 'ENTREGA INMEDIATA' | 'REVISADO' | 'PROGRAMADO' | 'EN RUTA' | 'FINALIZADO' | 'REPROGRAMAR POR INCIDENCIA'; // Col J
   comprasObs?: string; // Col K
   comprasUbic?: string; // Col L
   chofer?: string; // Col M
@@ -30,6 +30,11 @@ export interface Pedido {
   fechaFinalizado?: string;
   captura?: string; // Screenshot capture file (base64)
   comentarioChofer?: string; // Driver final comments
+  incidenciaMotivo?: string; // Incidence reason option selected by driver
+  incidenciaDetalle?: string; // Additional details when 'Otros' is selected
+  incidenciaFecha?: string; // Timestamp when incidence was reported
+  incidenciaChofer?: string; // Driver who reported the incidence
+  incidenciaFotos?: string[]; // Optional photo evidence attached to incidence
 }
 
 export interface Recoleccion {
@@ -64,11 +69,56 @@ export interface KilometrajeRegistro {
   kmValue?: number; // numeric mileage reading
 }
 
+export interface MantenimientoRegistro {
+  id: string; // e.g. `MNT-${timestamp}`
+  unidadId: string;
+  fecha: string; // yyyy-MM-dd
+  kilometraje: number;
+  tipo: 'SERVICIO_PREVENTIVO' | 'REPARACION';
+  concepto: string;
+  taller?: string;
+  monto: number;
+  notas?: string;
+  creadoEn?: string;
+}
+
+export interface CargaGasolina {
+  id: string; // e.g. `GAS-${timestamp}`
+  unidadId: string; // e.g. "Unidad 1"
+  placa: string; // e.g. "PBW580B"
+  fecha: string; // yyyy-MM-dd
+  litros: number;
+  monto: number; // MXN paid
+  precioLitro?: number;
+  notas?: string;
+  registradoPor?: 'LOGISTICA' | 'ADMIN';
+  creadoEn?: string;
+}
+
 export interface UnidadConfig {
-  id: string; // e.g. "Camioneta 1"
+  id: string; // e.g. "FORD"
   placa: string;
   rendimiento: number; // km/L
   combustiblePrecio: number; // Fuel price per Liter
+  // Datos fijos
+  modelo?: string;
+  anio?: string;
+  numeroSerie?: string;
+  // Mantenimiento
+  kmActualManual?: number;
+  kmUltimoServicio?: number;
+  fechaUltimoServicio?: string; // yyyy-MM-dd
+  intervaloServicioKm?: number; // e.g. 10000
+  intervaloServicioMeses?: number; // e.g. 6
+  // Verificación
+  holograma?: string;
+  ultimoPeriodoVerificado?: string;
+  fechaLimiteVerificacion?: string; // yyyy-MM-dd
+  // Seguro automotriz
+  aseguradora?: string;
+  numeroPoliza?: string;
+  telefonoSiniestros?: string;
+  fechaVencimientoSeguro?: string; // yyyy-MM-dd
 }
 
 export interface ChoferConfig {

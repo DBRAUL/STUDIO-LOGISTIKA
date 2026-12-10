@@ -8,7 +8,8 @@ import {
   exportarAuditoriaCSV,
   PRECIOS_COMBUSTIBLE_DEFAULT,
   NOMBRES_MESES,
-  formatearMesNombre
+  formatearMesNombre,
+  ResumenGasolinaRealExport
 } from '../services/auditoriaService';
 import { 
   BarChart3, 
@@ -24,16 +25,18 @@ import {
   X, 
   Info,
   Car,
-  DollarSign
+  DollarSign,
+  ArrowUpRight
 } from 'lucide-react';
 import Swal from 'sweetalert2';
 
 interface Props {
   onBackToAuditLogs?: () => void;
+  onOpenGasolinaReal?: () => void;
 }
 
-export const DashboardAuditoria: React.FC<Props> = ({ onBackToAuditLogs }) => {
-  const { kilometrajes, unidades } = useLogistika();
+export const DashboardAuditoria: React.FC<Props> = ({ onBackToAuditLogs, onOpenGasolinaReal }) => {
+  const { kilometrajes, unidades, cargasGasolina } = useLogistika();
 
   // Filters & Parameters
   const [filtroPeriodo, setFiltroPeriodo] = useState<string>('JUL_SEP_2026');
@@ -70,13 +73,94 @@ export const DashboardAuditoria: React.FC<Props> = ({ onBackToAuditLogs }) => {
     );
   }, [kilometrajes, unidades, preciosMes, filtroPeriodo, filtroChofer, rendimientoBase]);
 
+  // Process Real Fuel Reloads filtered by period/driver and compared against estimated
+  const gasolinaRealSummary = useMemo<ResumenGasolinaRealExport>(() => {
+    const selectedDriverRows = filtroChofer !== 'TODOS'
+      ? processedData.resumenChoferes.filter(c => c.chofer.toLowerCase() === filtroChofer.toLowerCase())
+      : processedData.resumenChoferes;
+
+    const selectedPlacas = new Set(
+      selectedDriverRows.map(c => String(c.placa || '').trim().toLowerCase()).filter(Boolean)
+    );
+
+    const cargasFiltradas = cargasGasolina.filter(c => {
+      const mesKey = (c.fecha || '').substring(0, 7);
+      if (filtroPeriodo !== 'TODOS') {
+        if (filtroPeriodo === 'JUL_SEP_2026') {
+          if (!['2026-07', '2026-08', '2026-09'].includes(mesKey)) return false;
+        } else if (mesKey !== filtroPeriodo) {
+          return false;
+        }
+      }
+      if (filtroChofer !== 'TODOS') {
+        const u = unidades.find(x => x.id.trim().toLowerCase() === (c.unidadId || '').trim().toLowerCase());
+        const placaNorm = String(u?.placa || c.placa || '').trim().toLowerCase();
+        const idNorm = String(c.unidadId || '').trim().toLowerCase();
+        if (idNorm !== filtroChofer.toLowerCase() && (!placaNorm || !selectedPlacas.has(placaNorm))) {
+          return false;
+        }
+      }
+      return true;
+    });
+
+    const unitGroups: Record<string, { unidadId: string; placa: string; recargas: number; litros: number; monto: number }> = {};
+    cargasFiltradas.forEach(c => {
+      const uMatch = unidades.find(u => u.id.trim().toLowerCase() === (c.unidadId || '').trim().toLowerCase());
+      const unitId = uMatch ? uMatch.id : (c.unidadId || 'Sin Unidad');
+      const placa = uMatch?.placa || c.placa || 'S/P';
+      if (!unitGroups[unitId]) {
+        unitGroups[unitId] = { unidadId: unitId, placa, recargas: 0, litros: 0, monto: 0 };
+      }
+      unitGroups[unitId].recargas += 1;
+      unitGroups[unitId].litros += Number(c.litros) || 0;
+      unitGroups[unitId].monto += Number(c.monto) || 0;
+    });
+
+    const filas = Object.values(unitGroups)
+      .map(g => {
+        const estMatch = processedData.resumenChoferes.find(
+          rc =>
+            (rc.placa && g.placa && rc.placa.trim().toLowerCase() === g.placa.trim().toLowerCase()) ||
+            rc.chofer.trim().toLowerCase() === g.unidadId.trim().toLowerCase()
+        );
+        const costoEstMxn = estMatch ? estMatch.costoEstMxn : 0;
+        const precioPromReal = g.litros > 0 ? g.monto / g.litros : 0;
+        return {
+          unidadId: g.unidadId,
+          placa: g.placa,
+          recargas: g.recargas,
+          litrosReales: g.litros,
+          precioPromReal,
+          costoEstMxn,
+          gastoRealMxn: g.monto,
+          diferenciaMxn: g.monto - costoEstMxn
+        };
+      })
+      .sort((a, b) => b.gastoRealMxn - a.gastoRealMxn);
+
+    const totalRecargas = cargasFiltradas.length;
+    const totalLitrosReales = cargasFiltradas.reduce((acc, c) => acc + (Number(c.litros) || 0), 0);
+    const totalMontoReal = cargasFiltradas.reduce((acc, c) => acc + (Number(c.monto) || 0), 0);
+    const precioPromReal = totalLitrosReales > 0 ? totalMontoReal / totalLitrosReales : 0;
+    const diferenciaMxn = totalMontoReal - processedData.kpis.gastoCombustibleTotal;
+
+    return {
+      totalRecargas,
+      totalLitrosReales,
+      totalMontoReal,
+      precioPromReal,
+      diferenciaMxn,
+      filas
+    };
+  }, [cargasGasolina, unidades, processedData, filtroPeriodo, filtroChofer]);
+
   // Handle Export to CSV
   const handleExportCSV = () => {
     let periodoLabel = 'Julio - Septiembre 2026';
     if (filtroPeriodo === 'TODOS') periodoLabel = 'Año Completo 2026';
     else if (filtroPeriodo !== 'JUL_SEP_2026') periodoLabel = formatearMesNombre(filtroPeriodo);
     
-    exportarAuditoriaCSV(processedData, periodoLabel);
+    exportarAuditoriaCSV(processedData, periodoLabel, gasolinaRealSummary);
   };
 
   // Handle Print / Save as PDF
@@ -634,6 +718,165 @@ export const DashboardAuditoria: React.FC<Props> = ({ onBackToAuditLogs }) => {
             </tbody>
           </table>
         </div>
+      </div>
+
+      {/* SECTION 4: CONTROL REAL DE GASOLINA VS ESTIMADO */}
+      <div className="bg-slate-900 border border-slate-800 rounded-xl overflow-hidden shadow-sm print:bg-white print:border-slate-300">
+        <div className="p-4 border-b border-slate-800 flex flex-wrap items-center justify-between gap-3 print:border-slate-300">
+          <div className="flex items-center gap-2">
+            <div className="w-1.5 h-4 bg-amber-400 rounded-full"></div>
+            <h2 className="text-sm font-bold text-slate-100 tracking-wide uppercase print:text-black">
+              4. Control Real de Gasolina vs. Estimado (Reportado por Logística)
+            </h2>
+          </div>
+
+          <div className="flex items-center gap-2 print:hidden">
+            {onOpenGasolinaReal && (
+              <button
+                type="button"
+                onClick={onOpenGasolinaReal}
+                className="px-3 py-1.5 rounded-lg text-xs font-bold bg-amber-600/20 hover:bg-amber-600/30 text-amber-300 border border-amber-500/40 transition cursor-pointer flex items-center gap-1.5 whitespace-nowrap shrink-0"
+              >
+                <Fuel size={13} />
+                <span>Administrar / Editar Cargas</span>
+                <ArrowUpRight size={13} />
+              </button>
+            )}
+          </div>
+        </div>
+
+        {/* Summary Strip */}
+        <div className="grid grid-cols-2 lg:grid-cols-4 gap-px bg-slate-800 border-b border-slate-800 print:bg-slate-200 print:border-slate-300">
+          <div className="bg-slate-950/60 p-4 print:bg-white">
+            <span className="text-[10px] font-bold uppercase tracking-wider text-slate-400 block">
+              Recargas Reales
+            </span>
+            <span className="text-lg font-black font-mono tabular-nums text-slate-100 print:text-black">
+              {gasolinaRealSummary.totalRecargas}
+            </span>
+          </div>
+          <div className="bg-slate-950/60 p-4 print:bg-white">
+            <span className="text-[10px] font-bold uppercase tracking-wider text-slate-400 block">
+              Litros Reales Cargados
+            </span>
+            <span className="text-lg font-black font-mono tabular-nums text-amber-400 print:text-black">
+              {gasolinaRealSummary.totalLitrosReales.toLocaleString('es-MX', { minimumFractionDigits: 2, maximumFractionDigits: 2 })} L
+            </span>
+          </div>
+          <div className="bg-slate-950/60 p-4 print:bg-white">
+            <span className="text-[10px] font-bold uppercase tracking-wider text-slate-400 block">
+              Gasto Real Pagado
+            </span>
+            <span className="text-lg font-black font-mono tabular-nums text-emerald-400 print:text-black">
+              ${gasolinaRealSummary.totalMontoReal.toLocaleString('es-MX', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}
+            </span>
+          </div>
+          <div className="bg-slate-950/60 p-4 print:bg-white">
+            <span className="text-[10px] font-bold uppercase tracking-wider text-slate-400 block">
+              Variación Real vs. Estimado
+            </span>
+            <span
+              className={`text-lg font-black font-mono tabular-nums print:text-black ${
+                gasolinaRealSummary.totalRecargas === 0
+                  ? 'text-slate-400'
+                  : gasolinaRealSummary.diferenciaMxn > 0
+                    ? 'text-rose-400'
+                    : 'text-teal-400'
+              }`}
+            >
+              {gasolinaRealSummary.totalRecargas === 0
+                ? '—'
+                : `${gasolinaRealSummary.diferenciaMxn > 0 ? '+' : ''}$${gasolinaRealSummary.diferenciaMxn.toLocaleString('es-MX', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`}
+            </span>
+          </div>
+        </div>
+
+        {gasolinaRealSummary.filas.length === 0 ? (
+          <div className="p-6 text-center text-xs text-slate-400">
+            No hay cargas reales de gasolina registradas en este periodo. Logística o Admin pueden capturarlas en la pestaña <strong className="text-amber-400">Gasolina Real</strong>.
+          </div>
+        ) : (
+          <div className="overflow-x-auto">
+            <table className="w-full text-left text-xs text-slate-300 print:text-black">
+              <thead className="bg-slate-950/60 text-slate-400 uppercase text-[10px] tracking-wider border-b border-slate-800 print-table-th">
+                <tr>
+                  <th className="py-3 px-4 font-bold">Unidad</th>
+                  <th className="py-3 px-3 font-bold">Placa</th>
+                  <th className="py-3 px-3 font-bold text-center">Cargas</th>
+                  <th className="py-3 px-3 font-bold text-right">Litros Reales</th>
+                  <th className="py-3 px-3 font-bold text-right">Precio Prom. / L</th>
+                  <th className="py-3 px-3 font-bold text-right">Costo Est. (MXN)</th>
+                  <th className="py-3 px-3 font-bold text-right">Gasto Real (MXN)</th>
+                  <th className="py-3 px-4 font-bold text-right">Diferencia</th>
+                </tr>
+              </thead>
+              <tbody className="divide-y divide-slate-800/60 print:divide-slate-200 font-medium">
+                {gasolinaRealSummary.filas.map(f => (
+                  <tr key={f.unidadId} className="hover:bg-slate-800/40 transition">
+                    <td className="py-2.5 px-4 font-bold text-slate-100 print:text-black">
+                      {f.unidadId}
+                    </td>
+                    <td className="py-2.5 px-3">
+                      <span className="px-2 py-0.5 rounded bg-blue-950/60 text-blue-400 border border-blue-800/60 text-[10px] font-mono font-bold print-badge-placa">
+                        {f.placa}
+                      </span>
+                    </td>
+                    <td className="py-2.5 px-3 text-center font-mono tabular-nums">{f.recargas}</td>
+                    <td className="py-2.5 px-3 text-right font-mono tabular-nums text-amber-300 print:text-black">
+                      {f.litrosReales.toLocaleString('es-MX', { minimumFractionDigits: 2, maximumFractionDigits: 2 })} L
+                    </td>
+                    <td className="py-2.5 px-3 text-right font-mono tabular-nums text-slate-400">
+                      ${f.precioPromReal.toFixed(2)}
+                    </td>
+                    <td className="py-2.5 px-3 text-right font-mono tabular-nums text-slate-300 print:text-black">
+                      ${f.costoEstMxn.toLocaleString('es-MX', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}
+                    </td>
+                    <td className="py-2.5 px-3 text-right font-mono tabular-nums font-bold text-emerald-400 print:text-black">
+                      ${f.gastoRealMxn.toLocaleString('es-MX', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}
+                    </td>
+                    <td
+                      className={`py-2.5 px-4 text-right font-mono tabular-nums font-bold print:text-black ${
+                        f.diferenciaMxn > 0 ? 'text-rose-400' : 'text-teal-400'
+                      }`}
+                    >
+                      {f.diferenciaMxn > 0 ? '+' : ''}
+                      ${f.diferenciaMxn.toLocaleString('es-MX', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}
+                    </td>
+                  </tr>
+                ))}
+
+                <tr className="bg-slate-950/90 font-bold border-t-2 border-slate-700 print:border-black print:bg-slate-100 text-slate-100 print:text-black">
+                  <td className="py-3 px-4 uppercase tracking-wider text-[11px]" colSpan={2}>
+                    TOTALES REALES
+                  </td>
+                  <td className="py-3 px-3 text-center font-mono tabular-nums">
+                    {gasolinaRealSummary.totalRecargas}
+                  </td>
+                  <td className="py-3 px-3 text-right font-mono tabular-nums text-amber-300 print:text-black">
+                    {gasolinaRealSummary.totalLitrosReales.toLocaleString('es-MX', { minimumFractionDigits: 2, maximumFractionDigits: 2 })} L
+                  </td>
+                  <td className="py-3 px-3 text-right font-mono tabular-nums text-slate-400">
+                    ${gasolinaRealSummary.precioPromReal.toFixed(2)}
+                  </td>
+                  <td className="py-3 px-3 text-right font-mono tabular-nums text-slate-300 print:text-black">
+                    ${processedData.kpis.gastoCombustibleTotal.toLocaleString('es-MX', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}
+                  </td>
+                  <td className="py-3 px-3 text-right font-mono tabular-nums text-emerald-400 print:text-black text-sm">
+                    ${gasolinaRealSummary.totalMontoReal.toLocaleString('es-MX', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}
+                  </td>
+                  <td
+                    className={`py-3 px-4 text-right font-mono tabular-nums print:text-black ${
+                      gasolinaRealSummary.diferenciaMxn > 0 ? 'text-rose-400' : 'text-teal-400'
+                    }`}
+                  >
+                    {gasolinaRealSummary.diferenciaMxn > 0 ? '+' : ''}
+                    ${gasolinaRealSummary.diferenciaMxn.toLocaleString('es-MX', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}
+                  </td>
+                </tr>
+              </tbody>
+            </table>
+          </div>
+        )}
       </div>
 
       {/* FOOTNOTE (Exactly as in user PDF) */}

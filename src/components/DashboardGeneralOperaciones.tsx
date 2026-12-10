@@ -24,12 +24,14 @@ interface Props {
   pedidos: (Pedido | HistorialEntrega)[];
   tiendas: TiendaConfig[];
   logs?: LogRuta[];
+  filtroMesLabel?: string;
   onPrintDashboard: () => void;
 }
 
 export const DashboardGeneralOperaciones: React.FC<Props> = ({
   pedidos,
   logs = [],
+  filtroMesLabel,
   onPrintDashboard
 }) => {
   const metrics = useMemo(() => computeDashboardMetrics(pedidos, logs), [pedidos, logs]);
@@ -59,8 +61,15 @@ export const DashboardGeneralOperaciones: React.FC<Props> = ({
       {/* Executive Header Banner */}
       <div className="bg-gradient-to-r from-slate-900 via-slate-900 to-indigo-950/40 border border-slate-800 rounded-3xl p-6 sm:p-8 flex flex-col md:flex-row justify-between items-start md:items-center gap-6 shadow-xl">
         <div className="space-y-2">
-          <div className="inline-flex items-center gap-2 bg-indigo-950/80 text-indigo-400 border border-indigo-900/60 px-3 py-1 rounded-full text-xs font-mono font-bold tracking-widest uppercase">
-            <ShieldCheck size={14} className="text-indigo-400" /> Reportes de Logistika · Ejecutivo
+          <div className="flex flex-wrap items-center gap-2">
+            <div className="inline-flex items-center gap-2 bg-indigo-950/80 text-indigo-400 border border-indigo-900/60 px-3 py-1 rounded-full text-xs font-mono font-bold tracking-widest uppercase">
+              <ShieldCheck size={14} className="text-indigo-400" /> Reportes de Logistika · Ejecutivo
+            </div>
+            {filtroMesLabel && (
+              <div className="inline-flex items-center gap-1.5 bg-cyan-950/80 text-cyan-300 border border-cyan-800/60 px-3 py-1 rounded-full text-xs font-mono font-bold uppercase">
+                <Calendar size={13} className="text-cyan-400" /> Mes: {filtroMesLabel}
+              </div>
+            )}
           </div>
           <h2 className="text-2xl sm:text-3xl font-black font-display text-white tracking-tight">
             Dashboard General de Pedidos y Operaciones
@@ -881,10 +890,17 @@ export const DashboardGeneralOperaciones: React.FC<Props> = ({
                           ? 'bg-amber-950 text-amber-400 border border-amber-800/60 animate-pulse'
                           : p.estatus === 'CARGADO'
                           ? 'bg-blue-950 text-blue-400 border border-blue-800/60'
+                          : p.estatus === 'REPROGRAMAR POR INCIDENCIA'
+                          ? 'bg-rose-950 text-rose-400 border border-rose-800/70'
                           : 'bg-indigo-950 text-indigo-400 border border-indigo-800/60'
                       }`}>
                         {p.estatus}
                       </span>
+                      {p.incidenciaMotivo && (
+                        <p className="text-[10px] text-rose-300 mt-1 font-medium">
+                          {p.incidenciaMotivo}{p.incidenciaDetalle ? `: ${p.incidenciaDetalle}` : ''}
+                        </p>
+                      )}
                     </td>
                   </tr>
                 ))

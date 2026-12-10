@@ -6,11 +6,13 @@
 import React, { useState, useEffect, useRef } from 'react';
 import { useLogistika, formatedDisplayDate, formatedDisplayDateTime, getMexicoCityDateStr } from '../context/LogistikaContext';
 import { Pedido, Recoleccion, UnidadConfig, KilometrajeRegistro } from '../types';
-import { Shield, Search, Trash2, Edit2, Archive, AlertTriangle, X, CheckSquare, Plus, Activity, RotateCcw, MapPin, Calendar, Database, FileJson, Save, FileUp, FileDown, Eye, Camera, FileText, CheckCircle2, DollarSign, Fuel, ArrowRight, Truck, BarChart3 } from 'lucide-react';
+import { Shield, Search, Trash2, Edit2, Archive, AlertTriangle, X, CheckSquare, Plus, Activity, RotateCcw, MapPin, Calendar, Database, FileJson, Save, FileUp, FileDown, Eye, Camera, FileText, CheckCircle2, DollarSign, Fuel, ArrowRight, Truck, BarChart3, Wrench } from 'lucide-react';
 import Swal from 'sweetalert2';
 import { createPortal } from 'react-dom';
 import { DashboardAuditoria } from '../components/DashboardAuditoria';
 import { ReportePedidosClientes } from '../components/ReportePedidosClientes';
+import { ControlFlotillaAdmin } from '../components/ControlFlotillaAdmin';
+import { ControlGasolina } from '../components/ControlGasolina';
 
 export const Admin: React.FC = () => {
   const {
@@ -23,16 +25,18 @@ export const Admin: React.FC = () => {
     historialRecolecciones,
     unidades,
     kilometrajes,
+    cargasGasolina,
     modificarPedidoAdmin,
     modificarRecoleccionAdmin,
     eliminarPedidoAdmin,
     eliminarRecoleccionAdmin,
     archivarFinalizados,
-    reemplazarTablaDirecta
+    reemplazarTablaDirecta,
+    guardarUnidadFichaAdmin
   } = useLogistika();
 
   const [activeTab, setActiveTab] = useState<'PEDIDOS' | 'RECOLECCIONES' | 'HISTORIAL' | 'BASE_DATOS' | 'AUDITORIA_UNIDADES' | 'REPORTE_PEDIDOS'>('PEDIDOS');
-  const [subTabAuditoria, setSubTabAuditoria] = useState<'DASHBOARD' | 'BITACORA'>('DASHBOARD');
+  const [subTabAuditoria, setSubTabAuditoria] = useState<'DASHBOARD' | 'FLOTILLA' | 'GASOLINA' | 'BITACORA'>('DASHBOARD');
   const [buscarPed, setBuscarPed] = useState('');
   const [buscarRec, setBuscarRec] = useState('');
   const [buscarHist, setBuscarHist] = useState('');
@@ -96,6 +100,7 @@ export const Admin: React.FC = () => {
   const programadoCount = pedidos.filter(p => p.estatus === 'PROGRAMADO').length;
   const enRutaCount = pedidos.filter(p => p.estatus === 'EN RUTA').length;
   const finalizadoCount = pedidos.filter(p => p.estatus === 'FINALIZADO').length;
+  const incidenciaCount = pedidos.filter(p => p.estatus === 'REPROGRAMAR POR INCIDENCIA').length;
 
   const todayStr = getMexicoCityDateStr();
   const activeChoferesCount = new Set(
@@ -381,6 +386,27 @@ export const Admin: React.FC = () => {
         </div>
       </div>
 
+      {incidenciaCount > 0 && (
+        <div
+          onClick={() => handleToggleFiltro('REPROGRAMAR POR INCIDENCIA')}
+          className={`p-3.5 rounded-xl border cursor-pointer transition flex items-center justify-between ${
+            filtroEstatus === 'REPROGRAMAR POR INCIDENCIA'
+              ? 'bg-rose-950/50 border-rose-500 text-rose-200'
+              : 'bg-rose-950/20 border-rose-900/60 hover:border-rose-700 text-rose-300'
+          }`}
+        >
+          <div className="flex items-center gap-2.5 text-xs font-bold">
+            <AlertTriangle size={16} className="text-rose-400 shrink-0" />
+            <span>
+              {incidenciaCount} {incidenciaCount === 1 ? 'Pedido requiere' : 'Pedidos requieren'} reprogramación por incidencia en entrega
+            </span>
+          </div>
+          <span className="text-[10px] font-black uppercase tracking-wider bg-rose-900/60 border border-rose-700 px-2.5 py-1 rounded-full">
+            {filtroEstatus === 'REPROGRAMAR POR INCIDENCIA' ? 'Mostrando' : 'Filtrar'}
+          </span>
+        </div>
+      )}
+
       {/* Sub general active indicators */}
       <div className="grid grid-cols-1 sm:grid-cols-2 gap-4 bg-slate-900/20 p-4 rounded-xl border border-slate-800">
         <div className="flex items-center gap-3">
@@ -550,6 +576,28 @@ export const Admin: React.FC = () => {
                       </p>
                     )}
 
+                    {p.incidenciaMotivo && (
+                      <div className="bg-rose-950/30 border border-rose-800/70 rounded-lg p-2.5 text-[11px] space-y-1">
+                        <div className="flex items-center justify-between gap-2 text-rose-400">
+                          <span className="font-extrabold uppercase tracking-wider text-[9px] flex items-center gap-1">
+                            <AlertTriangle size={11} /> Incidencia en Entrega
+                          </span>
+                          {p.incidenciaFecha && (
+                            <span className="font-mono text-[9px] text-rose-300/80">{formatedDisplayDateTime(p.incidenciaFecha)}</span>
+                          )}
+                        </div>
+                        <p className="font-bold text-rose-200">{p.incidenciaMotivo}</p>
+                        {p.incidenciaDetalle && (
+                          <p className="text-rose-100/90 bg-slate-950/60 p-1.5 rounded italic whitespace-pre-wrap break-words">
+                            {p.incidenciaDetalle}
+                          </p>
+                        )}
+                        {p.incidenciaChofer && (
+                          <p className="text-[10px] text-rose-300/80">Reportó: <span className="font-semibold">{p.incidenciaChofer}</span></p>
+                        )}
+                      </div>
+                    )}
+
                     <div className="pills-row">
                       {p.chofer && (
                         <span className="pill orange text-[10px]"><Plus size={10} /> {p.chofer}</span>
@@ -632,6 +680,50 @@ export const Admin: React.FC = () => {
                           }}
                           title="Ver Evidencias de Entrega (Chofer)"
                           className="p-2 bg-emerald-950 hover:bg-emerald-900 border border-emerald-900/60 text-emerald-400 rounded-lg transition cursor-pointer"
+                        >
+                          <Camera size={14} />
+                        </button>
+                      )}
+                      {p.incidenciaFotos && p.incidenciaFotos.length > 0 && (
+                        <button 
+                          onClick={() => {
+                            const pics = p.incidenciaFotos || [];
+                            Swal.fire({
+                              title: `Fotos de Incidencia: #${p.ticket}`,
+                              html: `
+                                <div class="space-y-3">
+                                  <p class="text-xs text-rose-300">Motivo: <strong>${p.incidenciaMotivo || ''}</strong></p>
+                                  <div class="grid grid-cols-2 gap-2 max-h-96 overflow-y-auto p-1">
+                                    ${pics.map((f, i) => `
+                                      <div class="relative border border-rose-900/60 rounded-lg overflow-hidden bg-slate-950 aspect-[4/3] group">
+                                        <img src="${f}" class="w-full h-full object-cover cursor-pointer hover:scale-105 transition duration-200" onclick="window.customShowFullPhoto('${f}')" />
+                                        <span class="absolute bottom-1 left-1 bg-slate-950/80 text-[9px] px-1.5 py-0.5 rounded text-rose-300 font-mono">#${i + 1}</span>
+                                      </div>
+                                    `).join('')}
+                                  </div>
+                                </div>
+                              `,
+                              background: '#0d1b2a',
+                              color: '#fff',
+                              confirmButtonColor: '#e11d48',
+                              confirmButtonText: 'Cerrar',
+                              didOpen: () => {
+                                (window as any).customShowFullPhoto = (src: string) => {
+                                  Swal.fire({
+                                    title: 'Foto de Incidencia Ampliada',
+                                    imageUrl: src,
+                                    imageAlt: 'Foto de Incidencia',
+                                    background: '#0d1b2a',
+                                    color: '#fff',
+                                    confirmButtonColor: '#e11d48',
+                                    confirmButtonText: 'Atrás'
+                                  });
+                                };
+                              }
+                            });
+                          }}
+                          title="Ver Fotos de Incidencia (Chofer)"
+                          className="p-2 bg-rose-950 hover:bg-rose-900 border border-rose-800/70 text-rose-400 rounded-lg transition cursor-pointer"
                         >
                           <Camera size={14} />
                         </button>
@@ -1164,23 +1256,24 @@ export const Admin: React.FC = () => {
           let totalLiters = 0;
           let totalCost = 0;
 
-          // Group kilometrajes by unit
+          // Group kilometrajes by unit (case-insensitive)
           const unitGroups: { [unitId: string]: KilometrajeRegistro[] } = {};
           kilometrajes.forEach(k => {
             if (!k.unidadId) return;
-            if (!unitGroups[k.unidadId]) {
-              unitGroups[k.unidadId] = [];
+            const key = k.unidadId.trim().toLowerCase();
+            if (!unitGroups[key]) {
+              unitGroups[key] = [];
             }
-            unitGroups[k.unidadId].push(k);
+            unitGroups[key].push(k);
           });
 
           // For each unit, sort logs chronologically and calculate distance differences
-          Object.keys(unitGroups).forEach(unitId => {
-            const sorted = unitGroups[unitId]
+          Object.keys(unitGroups).forEach(unitKey => {
+            const sorted = unitGroups[unitKey]
               .filter(k => k.kmValue !== undefined && k.kmValue !== null)
               .sort((a, b) => (a.fechaAlta || a.fecha).localeCompare(b.fechaAlta || b.fecha));
             
-            const unit = unidades.find(u => u.id === unitId);
+            const unit = unidades.find(u => u.id.trim().toLowerCase() === unitKey);
             const rendimiento = unit?.rendimiento || 10.0;
             const precio = unit?.combustiblePrecio || 24.50;
 
@@ -1206,8 +1299,9 @@ export const Admin: React.FC = () => {
           if (!log.unidadId || log.kmValue === undefined || log.kmValue === null) {
             return { distance: null, liters: null, cost: null };
           }
+          const logUnitKey = log.unidadId.trim().toLowerCase();
           const unitLogs = kilometrajes
-            .filter(k => k.unidadId === log.unidadId && k.kmValue !== undefined && k.kmValue !== null)
+            .filter(k => k.unidadId && k.unidadId.trim().toLowerCase() === logUnitKey && k.kmValue !== undefined && k.kmValue !== null)
             .sort((a, b) => (a.fechaAlta || a.fecha).localeCompare(b.fechaAlta || b.fecha));
           
           // Find index in sorted list
@@ -1222,7 +1316,7 @@ export const Admin: React.FC = () => {
             return { distance: 0, liters: 0, cost: 0, error: 'Reversa' };
           }
           
-          const unit = unidades.find(u => u.id === log.unidadId);
+          const unit = unidades.find(u => u.id.trim().toLowerCase() === logUnitKey);
           const rendimiento = unit?.rendimiento || 10.0;
           const precio = unit?.combustiblePrecio || 24.50;
           const liters = distance / rendimiento;
@@ -1235,11 +1329,11 @@ export const Admin: React.FC = () => {
           <div className="space-y-6 animate-fade-in text-slate-100">
             {/* Sub navigation bar for Auditoria */}
             <div className="flex flex-col sm:flex-row items-start sm:items-center justify-between gap-3 bg-slate-900/60 p-2.5 rounded-2xl border border-slate-800 shadow-sm print:hidden">
-              <div className="flex items-center gap-2">
+              <div className="flex flex-wrap items-center gap-2">
                 <button
                   type="button"
                   onClick={() => setSubTabAuditoria('DASHBOARD')}
-                  className={`px-4 py-2 rounded-xl text-xs font-black uppercase tracking-wider flex items-center gap-2 transition cursor-pointer ${
+                  className={`px-4 py-2 rounded-xl text-xs font-black uppercase tracking-wider flex items-center gap-2 transition cursor-pointer whitespace-nowrap shrink-0 ${
                     subTabAuditoria === 'DASHBOARD'
                       ? 'bg-blue-600 text-white shadow-md shadow-blue-950/40'
                       : 'text-slate-400 hover:text-slate-200 hover:bg-slate-800'
@@ -1250,8 +1344,37 @@ export const Admin: React.FC = () => {
                 </button>
                 <button
                   type="button"
+                  onClick={() => setSubTabAuditoria('FLOTILLA')}
+                  className={`px-4 py-2 rounded-xl text-xs font-black uppercase tracking-wider flex items-center gap-2 transition cursor-pointer whitespace-nowrap shrink-0 ${
+                    subTabAuditoria === 'FLOTILLA'
+                      ? 'bg-teal-600 text-white shadow-md shadow-teal-950/40'
+                      : 'text-slate-400 hover:text-slate-200 hover:bg-slate-800'
+                  }`}
+                >
+                  <Wrench size={15} />
+                  <span>Control y Reporte de Flotilla</span>
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setSubTabAuditoria('GASOLINA')}
+                  className={`px-4 py-2 rounded-xl text-xs font-black uppercase tracking-wider flex items-center gap-2 transition cursor-pointer whitespace-nowrap shrink-0 ${
+                    subTabAuditoria === 'GASOLINA'
+                      ? 'bg-amber-600 text-white shadow-md shadow-amber-950/40'
+                      : 'text-slate-400 hover:text-slate-200 hover:bg-slate-800'
+                  }`}
+                >
+                  <Fuel size={15} />
+                  <span>Gasolina Real</span>
+                  <span className={`px-1.5 py-0.5 text-[10px] rounded-full ${
+                    subTabAuditoria === 'GASOLINA' ? 'bg-white/20 text-white' : 'bg-slate-800 text-slate-300'
+                  }`}>
+                    {cargasGasolina.length}
+                  </span>
+                </button>
+                <button
+                  type="button"
                   onClick={() => setSubTabAuditoria('BITACORA')}
-                  className={`px-4 py-2 rounded-xl text-xs font-black uppercase tracking-wider flex items-center gap-2 transition cursor-pointer ${
+                  className={`px-4 py-2 rounded-xl text-xs font-black uppercase tracking-wider flex items-center gap-2 transition cursor-pointer whitespace-nowrap shrink-0 ${
                     subTabAuditoria === 'BITACORA'
                       ? 'bg-slate-800 text-teal-400 border border-slate-700 shadow-md'
                       : 'text-slate-400 hover:text-slate-200 hover:bg-slate-800'
@@ -1269,7 +1392,14 @@ export const Admin: React.FC = () => {
             </div>
 
             {subTabAuditoria === 'DASHBOARD' ? (
-              <DashboardAuditoria onBackToAuditLogs={() => setSubTabAuditoria('BITACORA')} />
+              <DashboardAuditoria
+                onBackToAuditLogs={() => setSubTabAuditoria('BITACORA')}
+                onOpenGasolinaReal={() => setSubTabAuditoria('GASOLINA')}
+              />
+            ) : subTabAuditoria === 'FLOTILLA' ? (
+              <ControlFlotillaAdmin />
+            ) : subTabAuditoria === 'GASOLINA' ? (
+              <ControlGasolina rol="ADMIN" />
             ) : (
               <>
             {/* Top Banner */}
@@ -1342,17 +1472,17 @@ export const Admin: React.FC = () => {
                       if (result.isConfirmed && result.value) {
                         const newUnit = result.value;
                         // check duplicate
-                        if (unidades.some(u => u.id === newUnit.id)) {
+                        if (unidades.some(u => u.id.trim().toLowerCase() === newUnit.id.trim().toLowerCase())) {
                           Swal.fire('Error', 'Ya existe una unidad con ese ID/Nombre', 'error');
                           return;
                         }
-                        const nuevas = [...unidades, newUnit];
-                        const res = reemplazarTablaDirecta('DB_UNIDADES', nuevas);
-                        if (res.success) {
-                          Swal.fire({ icon: 'success', title: 'Unidad Creada', text: 'Se ha añadido la nueva camioneta al catálogo.', background: '#0d1b2a', color: '#fff', timer: 1500 });
-                        } else {
-                          Swal.fire('Error', res.error, 'error');
-                        }
+                        guardarUnidadFichaAdmin(newUnit).then(res => {
+                          if (res.success) {
+                            Swal.fire({ icon: 'success', title: 'Unidad Creada', text: 'Se ha añadido la nueva camioneta al catálogo.', background: '#0d1b2a', color: '#fff', timer: 1500 });
+                          } else {
+                            Swal.fire('Error', res.error, 'error');
+                          }
+                        });
                       }
                     });
                   }}
@@ -1435,6 +1565,11 @@ export const Admin: React.FC = () => {
                                     html: `
                                       <div class="text-left space-y-3 font-sans p-2">
                                         <div>
+                                          <label class="block text-xs font-bold text-slate-400 uppercase">Nombre / ID de Unidad</label>
+                                          <input id="swal-edit-id" class="w-full bg-slate-950 border border-slate-800 text-slate-200 text-sm rounded px-3 py-2 mt-1 focus:outline-none" value="${unit.id || ''}" />
+                                          <p class="text-[10px] text-slate-500 mt-1">Si lo cambias, se actualiza automáticamente su historial.</p>
+                                        </div>
+                                        <div>
                                           <label class="block text-xs font-bold text-slate-400 uppercase">Número de Placa</label>
                                           <input id="swal-edit-placa" class="w-full bg-slate-950 border border-slate-800 text-slate-200 text-sm rounded px-3 py-2 mt-1 focus:outline-none" value="${unit.placa || ''}" />
                                         </div>
@@ -1455,30 +1590,38 @@ export const Admin: React.FC = () => {
                                     confirmButtonColor: '#0f766e',
                                     cancelButtonText: 'Cancelar',
                                     preConfirm: () => {
+                                      const idVal = (document.getElementById('swal-edit-id') as HTMLInputElement).value.trim();
                                       const placaVal = (document.getElementById('swal-edit-placa') as HTMLInputElement).value.trim();
                                       const rendVal = Number((document.getElementById('swal-edit-rendimiento') as HTMLInputElement).value);
                                       const precioVal = Number((document.getElementById('swal-edit-precio') as HTMLInputElement).value);
                                       
-                                      if (!placaVal) {
-                                        Swal.showValidationMessage('La placa es obligatoria');
+                                      if (!idVal || !placaVal) {
+                                        Swal.showValidationMessage('Nombre de unidad y placa son obligatorios');
                                         return false;
                                       }
                                       if (isNaN(rendVal) || rendVal <= 0) {
                                         Swal.showValidationMessage('Rendimiento debe ser mayor a 0');
                                         return false;
                                       }
-                                      return { placa: placaVal, rendimiento: rendVal, combustiblePrecio: precioVal };
+                                      return { id: idVal, placa: placaVal, rendimiento: rendVal, combustiblePrecio: precioVal };
                                     }
-                                  }).then((result) => {
+                                  }).then(async (result) => {
                                     if (result.isConfirmed && result.value) {
                                       const updated = {
                                         ...unit,
                                         ...result.value
                                       };
-                                      const nuevas = unidades.map(u => u.id === unit.id ? updated : u);
-                                      const res = reemplazarTablaDirecta('DB_UNIDADES', nuevas);
+                                      const res = await guardarUnidadFichaAdmin(updated, unit.id);
                                       if (res.success) {
-                                        Swal.fire({ icon: 'success', title: 'Unidad Actualizada', background: '#0d1b2a', color: '#fff', timer: 1500 });
+                                        const moved = (res.renamedLogs || 0) + (res.renamedMants || 0);
+                                        Swal.fire({
+                                          icon: 'success',
+                                          title: 'Unidad Actualizada',
+                                          text: updated.id !== unit.id ? `Historial migrado automáticamente (${moved} registros).` : undefined,
+                                          background: '#0d1b2a',
+                                          color: '#fff',
+                                          timer: updated.id !== unit.id ? 2200 : 1500
+                                        });
                                       } else {
                                         Swal.fire('Error', res.error, 'error');
                                       }
@@ -1577,7 +1720,7 @@ export const Admin: React.FC = () => {
                           .slice()
                           .sort((a,b) => (b.fechaAlta || b.fecha).localeCompare(a.fechaAlta || a.fecha))
                           .map(log => {
-                            const unit = unidades.find(u => u.id === log.unidadId);
+                            const unit = unidades.find(u => u.id.trim().toLowerCase() === String(log.unidadId || '').trim().toLowerCase());
                             const statsDetails = getLogDistanceDetails(log);
                             
                             return (
@@ -1962,6 +2105,16 @@ export const Admin: React.FC = () => {
                       <p className="bg-slate-950 border border-slate-850 p-3 rounded-lg text-xs text-slate-100 whitespace-pre-wrap break-words">{selectedHistItem.item.obsLogistica}</p>
                     </div>
                   )}
+
+                  {selectedHistItem.item.incidenciaMotivo && (
+                    <div className="bg-rose-950/30 border border-rose-800/70 p-4 rounded-xl space-y-1.5">
+                      <span className="block text-[10px] uppercase font-bold text-rose-400 tracking-wider">Historial de Incidencia Reportada</span>
+                      <p className="text-xs font-bold text-rose-200">{selectedHistItem.item.incidenciaMotivo}</p>
+                      {selectedHistItem.item.incidenciaDetalle && (
+                        <p className="text-xs text-rose-100/90 italic">{selectedHistItem.item.incidenciaDetalle}</p>
+                      )}
+                    </div>
+                  )}
                 </div>
               ) : (
                 <div className="space-y-4">
@@ -2005,7 +2158,7 @@ export const Admin: React.FC = () => {
               )}
 
               {/* Photos Gallery */}
-              {(((selectedHistItem.item.fotos && selectedHistItem.item.fotos.length > 0) || selectedHistItem.item.fotoUrl)) ? (
+              {(((selectedHistItem.item.fotos && selectedHistItem.item.fotos.length > 0) || (selectedHistItem.item.incidenciaFotos && selectedHistItem.item.incidenciaFotos.length > 0) || selectedHistItem.item.fotoUrl)) ? (
                 <div className="space-y-3 pt-2">
                   <span className="block text-[11px] uppercase font-black text-rose-450 tracking-wider flex items-center gap-1.5">
                     <Camera size={14} /> Evidencias Fotográficas
@@ -2057,6 +2210,29 @@ export const Admin: React.FC = () => {
                         <span className="text-[8px] text-slate-500 mt-1 font-mono uppercase">Evidencia {idx + 1}</span>
                       </div>
                     ))}
+
+                    {/* Incidence photos */}
+                    {selectedHistItem.item.incidenciaFotos && selectedHistItem.item.incidenciaFotos.map((img: string, idx: number) => (
+                      <div key={`inc-${idx}`} className="flex flex-col items-center bg-slate-950 rounded-lg p-2 border border-rose-900/60">
+                        <img 
+                          src={img} 
+                          alt={`Incidencia ${idx + 1}`} 
+                          referrerPolicy="no-referrer"
+                          className="rounded object-cover h-32 w-full hover:scale-105 transition cursor-pointer"
+                          onClick={() => {
+                            Swal.fire({
+                              imageUrl: img,
+                              imageAlt: `Incidencia ${idx + 1}`,
+                              background: '#0d1b2a',
+                              color: '#fff',
+                              confirmButtonColor: '#e11d48',
+                              confirmButtonText: 'Cerrar'
+                            });
+                          }}
+                        />
+                        <span className="text-[8px] text-rose-400 mt-1 font-mono uppercase">Incidencia {idx + 1}</span>
+                      </div>
+                    ))}
                   </div>
                 </div>
               ) : (
@@ -2092,6 +2268,7 @@ const badgePedido = (est: string) => {
   if (e === 'PROGRAMADO') return <span className={`${base} bg-orange-950 text-orange-400 border-orange-900`}>{est}</span>;
   if (e === 'EN RUTA') return <span className={`${base} bg-teal-950 text-teal-400 border-teal-900`}>{est}</span>;
   if (e === 'FINALIZADO') return <span className={`${base} bg-emerald-950 text-emerald-400 border-emerald-900`}>{est}</span>;
+  if (e === 'REPROGRAMAR POR INCIDENCIA') return <span className={`${base} bg-rose-950 text-rose-400 border-rose-800`}>{est}</span>;
   return <span className={`${base} bg-slate-850 text-slate-450 border-slate-750`}>{est}</span>;
 };
 

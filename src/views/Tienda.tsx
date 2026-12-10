@@ -6,7 +6,7 @@
 import React, { useState } from 'react';
 import { useLogistika, formatedDisplayDate, formatedDisplayDateTime } from '../context/LogistikaContext';
 import { Pedido } from '../types';
-import { Plus, Search, MapPin, Phone, MessageSquare, Edit2, Calendar, FileText, X, Check, Eye, Upload } from 'lucide-react';
+import { Plus, Search, MapPin, Phone, MessageSquare, Edit2, Calendar, FileText, X, Check, Eye, Upload, AlertTriangle, Camera } from 'lucide-react';
 import Swal from 'sweetalert2';
 import { compressBase64Image } from '../lib/imageCompressor';
 
@@ -339,6 +339,7 @@ export const Tienda: React.FC<{ lockedStore?: string }> = ({ lockedStore }) => {
                       p.estatus === 'PROGRAMADO' ? 'bg-amber-950 text-amber-400 border border-amber-900' :
                       p.estatus === 'EN RUTA' ? 'bg-teal-950 text-teal-400 border border-teal-900' :
                       p.estatus === 'FINALIZADO' ? 'bg-emerald-950 text-emerald-400 border border-emerald-900' :
+                      p.estatus === 'REPROGRAMAR POR INCIDENCIA' ? 'bg-rose-950 text-rose-400 border border-rose-800' :
                       'bg-slate-800 text-slate-400 border border-slate-700'
                     }`}>
                       {p.estatus}
@@ -421,6 +422,52 @@ export const Tienda: React.FC<{ lockedStore?: string }> = ({ lockedStore }) => {
                         <span className="bg-teal-950 border border-teal-900 rounded px-1.5 py-0.5">
                           Envío: {formatedDisplayDate(p.dateenv)}
                         </span>
+                      )}
+                    </div>
+                  )}
+
+                  {p.incidenciaMotivo && (
+                    <div className="bg-rose-950/30 border border-rose-800/70 rounded-lg p-2.5 text-[11px] space-y-1">
+                      <div className="flex items-center justify-between gap-2 text-rose-400">
+                        <span className="font-extrabold uppercase tracking-wider text-[9px] flex items-center gap-1">
+                          <AlertTriangle size={11} /> Incidencia en Entrega
+                        </span>
+                        {p.incidenciaFecha && (
+                          <span className="font-mono text-[9px] text-rose-300/80">{formatedDisplayDateTime(p.incidenciaFecha)}</span>
+                        )}
+                      </div>
+                      <p className="font-bold text-rose-200">{p.incidenciaMotivo}</p>
+                      {p.incidenciaDetalle && (
+                        <p className="text-rose-100/90 bg-slate-950/60 p-1.5 rounded italic whitespace-pre-wrap break-words">
+                          {p.incidenciaDetalle}
+                        </p>
+                      )}
+                      {p.incidenciaFotos && p.incidenciaFotos.length > 0 && (
+                        <button
+                          type="button"
+                          onClick={() => {
+                            const pics = p.incidenciaFotos || [];
+                            Swal.fire({
+                              title: `Fotos de Incidencia: #${p.ticket}`,
+                              html: `
+                                <div class="grid grid-cols-2 gap-2 max-h-96 overflow-y-auto p-1">
+                                  ${pics.map((f, i) => `
+                                    <div class="border border-rose-900/60 rounded-lg overflow-hidden bg-slate-950 aspect-[4/3]">
+                                      <img src="${f}" class="w-full h-full object-cover" />
+                                    </div>
+                                  `).join('')}
+                                </div>
+                              `,
+                              background: '#0d1b2a',
+                              color: '#fff',
+                              confirmButtonColor: '#e11d48',
+                              confirmButtonText: 'Cerrar'
+                            });
+                          }}
+                          className="mt-1 inline-flex items-center gap-1 text-[10px] font-bold text-rose-300 bg-rose-950 border border-rose-800 px-2 py-1 rounded cursor-pointer hover:bg-rose-900"
+                        >
+                          <Camera size={11} /> Ver Fotos de Incidencia ({p.incidenciaFotos.length})
+                        </button>
                       )}
                     </div>
                   )}
