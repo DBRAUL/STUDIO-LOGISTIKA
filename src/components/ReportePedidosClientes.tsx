@@ -22,6 +22,7 @@ import { formatedDisplayDate, formatedDisplayDateTime, useLogistika } from '../c
 import { DashboardGeneralOperaciones } from './DashboardGeneralOperaciones';
 import { computeDashboardMetrics, extractOrderMonthKey, formatDurationHuman, formatHoursDecimal, formatMonthLabel } from '../lib/dashboardMetrics';
 import { buildPdfChartsHtml } from '../lib/dashboardChartsSvg';
+import { SatisfaccionBadge } from './SatisfaccionEntregaCard';
 
 interface Props {
   pedidosActivos: Pedido[];
@@ -235,11 +236,17 @@ export const ReportePedidosClientes: React.FC<Props> = ({
       'Referencias',
       'Tipo Carga',
       'Estatus',
+      'Tipo Envío',
       'Chofer Asignado',
+      'Paquetería',
+      'Costo Paquetería (MXN)',
+      'Guía Paquetería',
       'Fecha Envío',
       'Observaciones Tienda',
       'Receptor Final',
       'Fecha Finalizado',
+      'Satisfacción Cliente',
+      'Comentario Cliente',
       'Incidencia Motivo',
       'Incidencia Detalle'
     ];
@@ -254,11 +261,17 @@ export const ReportePedidosClientes: React.FC<Props> = ({
       `"${(p.ref || '').replace(/"/g, '""')}"`,
       `"${p.tipo || ''}"`,
       `"${p.estatus || ''}"`,
+      `"${p.tipoEnvio || (p.paqueteriaNombre ? 'PAQUETERIA' : 'CHOFER')}"`,
       `"${p.chofer || ''}"`,
+      `"${p.paqueteriaNombre || ''}"`,
+      `"${p.paqueteriaCosto || ''}"`,
+      `"${p.paqueteriaGuia || ''}"`,
       `"${p.dateenv || ''}"`,
       `"${(p.obs || '').replace(/"/g, '""')}"`,
       `"${p.receptor || ''}"`,
       `"${p.fechaFinalizado || ''}"`,
+      `"${p.satisfaccion || ''}"`,
+      `"${(p.comentarioCliente || '').replace(/"/g, '""')}"`,
       `"${(p.incidenciaMotivo || '').replace(/"/g, '""')}"`,
       `"${(p.incidenciaDetalle || '').replace(/"/g, '""')}"`
     ]);
@@ -1076,6 +1089,7 @@ export const ReportePedidosClientes: React.FC<Props> = ({
               <th>Dirección de Entrega</th>
               <th style="text-align: center;">Estatus</th>
               <th>Chofer</th>
+              <th style="text-align: center;">Satisfacción</th>
               <th style="text-align: right;">F. Entrega</th>
             </tr>
           </thead>
@@ -1090,6 +1104,7 @@ export const ReportePedidosClientes: React.FC<Props> = ({
                 <td style="max-width: 250px;">${p.dir}</td>
                 <td style="text-align: center;"><span class="badge ${p.estatus === 'FINALIZADO' ? 'badge-success' : 'badge-warning'}">${p.estatus}</span></td>
                 <td>${p.chofer || 'Sin chofer'}</td>
+                <td style="text-align: center; font-size: 10px;">${p.satisfaccion === 'ALEGRE' ? '😊 Alegre' : p.satisfaccion === 'NORMAL' ? '😐 Normal' : p.satisfaccion === 'ENOJADO' ? '😠 Enojado' : '—'}${p.comentarioCliente ? `<br/><span style="color:#475569;font-style:italic;">"${p.comentarioCliente.replace(/</g, '&lt;').replace(/>/g, '&gt;')}"</span>` : ''}</td>
                 <td style="text-align: right; font-size: 10px;">${p.fechaFinalizado ? formatedDisplayDateTime(p.fechaFinalizado) : '—'}</td>
               </tr>
             `).join('')}
@@ -1492,9 +1507,12 @@ export const ReportePedidosClientes: React.FC<Props> = ({
             >
               <option value="TODOS">Todos los estatus</option>
               <option value="FINALIZADO">FINALIZADO (Entregado)</option>
+              <option value="EN PAQUETERÍA">EN PAQUETERÍA</option>
               <option value="EN RUTA">EN RUTA</option>
               <option value="PROGRAMADO">PROGRAMADO</option>
               <option value="CARGADO">CARGADO</option>
+              <option value="RECARGADO">RECARGADO</option>
+              <option value="CORREGIR DATOS">CORREGIR DATOS</option>
               <option value="REVISADO">REVISADO</option>
               <option value="PENDIENTE">PENDIENTE</option>
               <option value="REPROGRAMAR POR INCIDENCIA">REPROGRAMAR POR INCIDENCIA</option>
@@ -1699,13 +1717,14 @@ export const ReportePedidosClientes: React.FC<Props> = ({
                   <th className="py-3 px-3">Dirección & Referencia</th>
                   <th className="py-3 px-3 text-center">Estatus</th>
                   <th className="py-3 px-3">Chofer</th>
+                  <th className="py-3 px-3">Satisfacción</th>
                   <th className="py-3 px-3 text-right">F. Entrega</th>
                 </tr>
               </thead>
               <tbody className="divide-y divide-slate-800/60">
                 {pedidosFiltrados.length === 0 ? (
                   <tr>
-                    <td colSpan={9} className="py-12 text-center text-slate-500 text-xs">
+                    <td colSpan={10} className="py-12 text-center text-slate-500 text-xs">
                       No hay pedidos con los filtros aplicados.
                     </td>
                   </tr>
@@ -1736,14 +1755,23 @@ export const ReportePedidosClientes: React.FC<Props> = ({
                         <span className={`inline-block px-2 py-0.5 rounded text-[9.5px] font-black uppercase font-mono ${
                           p.estatus === 'FINALIZADO' 
                             ? 'bg-emerald-950/70 border border-emerald-900/60 text-emerald-400' 
+                            : p.estatus === 'EN PAQUETERÍA'
+                            ? 'bg-sky-950/70 border border-sky-800/70 text-sky-300'
                             : p.estatus === 'EN RUTA'
                             ? 'bg-amber-950/70 border border-amber-900/60 text-amber-400 animate-pulse'
-                            : p.estatus === 'REPROGRAMAR POR INCIDENCIA'
+                            : p.estatus === 'RECARGADO'
+                            ? 'bg-cyan-950/70 border border-cyan-700/70 text-cyan-300'
+                            : p.estatus === 'CORREGIR DATOS' || p.estatus === 'REPROGRAMAR POR INCIDENCIA'
                             ? 'bg-rose-950/70 border border-rose-800/70 text-rose-400'
                             : 'bg-indigo-950/70 border border-indigo-900/60 text-indigo-400'
                         }`}>
                           {p.estatus}
                         </span>
+                        {p.errorCapturaMotivo && (
+                          <p className="text-[10px] text-rose-300 mt-1 font-medium">
+                            {p.errorCapturaMotivo}{p.errorCapturaDetalle ? `: ${p.errorCapturaDetalle}` : ''}
+                          </p>
+                        )}
                         {p.incidenciaMotivo && (
                           <p className="text-[10px] text-rose-300 mt-1 font-medium">
                             {p.incidenciaMotivo}{p.incidenciaDetalle ? `: ${p.incidenciaDetalle}` : ''}
@@ -1751,7 +1779,27 @@ export const ReportePedidosClientes: React.FC<Props> = ({
                         )}
                       </td>
                       <td className="py-3 px-3 text-slate-300 font-medium text-[11px]">
-                        {p.chofer || 'Sin chofer'}
+                        {p.tipoEnvio === 'PAQUETERIA' || p.paqueteriaNombre ? (
+                          <span className="text-sky-300 font-bold">
+                            📦 {p.paqueteriaNombre || 'Paquetería'}
+                            {p.paqueteriaCosto ? ` ($${Number(p.paqueteriaCosto).toLocaleString('es-MX', { minimumFractionDigits: 2 })})` : ''}
+                          </span>
+                        ) : (
+                          p.chofer || 'Sin chofer'
+                        )}
+                      </td>
+                      <td className="py-3 px-3 text-[11px] max-w-[180px]">
+                        <div className="flex flex-col items-start gap-1">
+                          {p.satisfaccion ? <SatisfaccionBadge satisfaccion={p.satisfaccion} /> : <span className="text-slate-600">—</span>}
+                          {p.comentarioCliente && (
+                            <span className="text-[10px] text-slate-300 italic line-clamp-2" title={p.comentarioCliente}>
+                              "{p.comentarioCliente}"
+                            </span>
+                          )}
+                          {p.firmaCliente && (
+                            <span className="text-[9px] text-teal-400 font-mono">✍️ Firmado</span>
+                          )}
+                        </div>
                       </td>
                       <td className="py-3 px-3 text-right font-mono text-[10px] text-slate-400">
                         {p.fechaFinalizado ? formatedDisplayDateTime(p.fechaFinalizado) : '—'}

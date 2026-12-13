@@ -6,13 +6,14 @@
 import React, { useState, useEffect, useRef } from 'react';
 import { useLogistika, formatedDisplayDate, formatedDisplayDateTime, getMexicoCityDateStr } from '../context/LogistikaContext';
 import { Pedido, Recoleccion, UnidadConfig, KilometrajeRegistro } from '../types';
-import { Shield, Search, Trash2, Edit2, Archive, AlertTriangle, X, CheckSquare, Plus, Activity, RotateCcw, MapPin, Calendar, Database, FileJson, Save, FileUp, FileDown, Eye, Camera, FileText, CheckCircle2, DollarSign, Fuel, ArrowRight, Truck, BarChart3, Wrench } from 'lucide-react';
+import { Shield, Search, Trash2, Edit2, Archive, AlertTriangle, X, CheckSquare, Plus, Activity, RotateCcw, MapPin, Calendar, Database, FileJson, Save, FileUp, FileDown, Eye, Camera, FileText, CheckCircle2, DollarSign, Fuel, ArrowRight, Truck, BarChart3, Wrench, Package } from 'lucide-react';
 import Swal from 'sweetalert2';
 import { createPortal } from 'react-dom';
 import { DashboardAuditoria } from '../components/DashboardAuditoria';
 import { ReportePedidosClientes } from '../components/ReportePedidosClientes';
 import { ControlFlotillaAdmin } from '../components/ControlFlotillaAdmin';
 import { ControlGasolina } from '../components/ControlGasolina';
+import { SatisfaccionEntregaCard, SatisfaccionBadge } from '../components/SatisfaccionEntregaCard';
 
 export const Admin: React.FC = () => {
   const {
@@ -26,10 +27,13 @@ export const Admin: React.FC = () => {
     unidades,
     kilometrajes,
     cargasGasolina,
+    paqueterias,
     modificarPedidoAdmin,
     modificarRecoleccionAdmin,
     eliminarPedidoAdmin,
     eliminarRecoleccionAdmin,
+    finalizarPedidoOficina,
+    reportarErrorCapturaPedido,
     archivarFinalizados,
     reemplazarTablaDirecta,
     guardarUnidadFichaAdmin
@@ -59,6 +63,7 @@ export const Admin: React.FC = () => {
       case 'DB_HIST_ENTREGAS': return historialEntregas;
       case 'DB_HIST_RECOLECCIONES': return historialRecolecciones;
       case 'DB_UNIDADES': return unidades;
+      case 'DB_PAQUETERIAS': return paqueterias;
       default: return [];
     }
   };
@@ -67,7 +72,7 @@ export const Admin: React.FC = () => {
   useEffect(() => {
     setRawJsonText(JSON.stringify(getCatalogData(selectedCatalog), null, 2));
     setDbError(null);
-  }, [selectedCatalog, pedidos, recolecciones, choferes, proveedores, tiendas, historialEntregas, historialRecolecciones, unidades]);
+  }, [selectedCatalog, pedidos, recolecciones, choferes, proveedores, tiendas, historialEntregas, historialRecolecciones, unidades, paqueterias]);
 
   // Edit Pedido Modal
   const [pedModalOpen, setPedModalOpen] = useState(false);
@@ -95,10 +100,13 @@ export const Admin: React.FC = () => {
 
   // Count formulas corresponding to obtenerDashboardAdmin
   const cargadoCount = pedidos.filter(p => p.estatus === 'CARGADO').length;
+  const recargadoCount = pedidos.filter(p => p.estatus.toUpperCase() === 'RECARGADO').length;
+  const corregirDatosCount = pedidos.filter(p => p.estatus.toUpperCase() === 'CORREGIR DATOS').length;
   const enComprasCount = pedidos.filter(p => ["PENDIENTE", "EN PROCESO / COMPRA", "PARCIAL", "ENTREGA INMEDIATA"].includes(p.estatus.toUpperCase())).length;
   const revisadoCount = pedidos.filter(p => p.estatus === 'REVISADO').length;
   const programadoCount = pedidos.filter(p => p.estatus === 'PROGRAMADO').length;
   const enRutaCount = pedidos.filter(p => p.estatus === 'EN RUTA').length;
+  const enPaqueteriaCount = pedidos.filter(p => p.estatus.toUpperCase() === 'EN PAQUETERÍA').length;
   const finalizadoCount = pedidos.filter(p => p.estatus === 'FINALIZADO').length;
   const incidenciaCount = pedidos.filter(p => p.estatus === 'REPROGRAMAR POR INCIDENCIA').length;
 
@@ -122,7 +130,10 @@ export const Admin: React.FC = () => {
     return p.ticket.toLowerCase().includes(q) ||
            p.tienda.toLowerCase().includes(q) ||
            p.cliente.toLowerCase().includes(q) ||
-           p.estatus.toLowerCase().includes(q);
+           p.estatus.toLowerCase().includes(q) ||
+           (p.chofer || '').toLowerCase().includes(q) ||
+           (p.paqueteriaNombre || '').toLowerCase().includes(q) ||
+           (p.paqueteriaGuia || '').toLowerCase().includes(q);
   });
 
   const displayRecs = recolecciones.filter(r => {
@@ -289,6 +300,128 @@ export const Admin: React.FC = () => {
     });
   };
 
+  const handleFinalizarOficinaAdmin = (p: Pedido) => {
+    const esc = (s: string) => String(s || '').replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;');
+    const esPaq = p.tipoEnvio === 'PAQUETERIA' || p.estatus === 'EN PAQUETERÍA' || Boolean(p.paqueteriaNombre);
+    Swal.fire({
+      title: `Finalizar Pedido #${esc(p.ticket)}`,
+      html: `
+        <div class="text-left space-y-3 text-xs">
+          <p class="text-slate-300">
+            Cliente: <strong class="text-white">${esc(p.cliente)}</strong>
+            ${esPaq && p.paqueteriaNombre ? `<br/>Paquetería: <strong class="text-sky-300">${esc(p.paqueteriaNombre)}</strong>` : p.chofer ? `<br/>Chofer: <strong class="text-teal-300">${esc(p.chofer)}</strong>` : ''}
+          </p>
+          <div>
+            <label class="block text-[10px] font-bold uppercase tracking-wider text-slate-400 mb-1">¿Quién recibió? (Opcional)</label>
+            <input id="swal-admin-rec" class="w-full bg-slate-900 border border-slate-700 rounded-lg p-2.5 text-slate-100 text-xs uppercase" placeholder="Ej: Cliente confirmó recepción" value="${esc(p.receptor || '')}" />
+          </div>
+          <div>
+            <label class="block text-[10px] font-bold uppercase tracking-wider text-slate-400 mb-1">Nota de cierre en oficina (Opcional)</label>
+            <textarea id="swal-admin-nota" rows="2" class="w-full bg-slate-900 border border-slate-700 rounded-lg p-2.5 text-slate-100 text-xs" placeholder="Ej: Confirmado por teléfono / entrega validada en Admin..."></textarea>
+          </div>
+        </div>
+      `,
+      showCancelButton: true,
+      confirmButtonText: 'Confirmar Finalizado',
+      cancelButtonText: 'Cancelar',
+      confirmButtonColor: '#059669',
+      cancelButtonColor: '#475569',
+      background: '#0d1b2a',
+      color: '#fff',
+      preConfirm: () => {
+        const rec = (document.getElementById('swal-admin-rec') as HTMLInputElement)?.value || '';
+        const nota = (document.getElementById('swal-admin-nota') as HTMLTextAreaElement)?.value || '';
+        return { rec, nota };
+      }
+    }).then((result) => {
+      if (result.isConfirmed && result.value) {
+        const res = finalizarPedidoOficina({
+          ticket: p.ticket,
+          receptor: result.value.rec,
+          comentario: result.value.nota,
+          origen: 'ADMIN'
+        });
+        if (res.ok) {
+          Swal.fire({
+            icon: 'success',
+            title: 'Pedido Finalizado',
+            text: `Ticket #${p.ticket} marcado como FINALIZADO desde Administración.`,
+            timer: 1600,
+            showConfirmButton: false,
+            background: '#0d1b2a',
+            color: '#fff'
+          });
+        } else {
+          Swal.fire({ icon: 'error', title: 'Error', text: res.msg || 'No se pudo finalizar.', background: '#0d1b2a', color: '#fff' });
+        }
+      }
+    });
+  };
+
+  const handleReportarErrorAdmin = (p: Pedido) => {
+    const esc = (s: string) => String(s || '').replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;');
+    Swal.fire({
+      title: `Reportar Error de Captura #${esc(p.ticket)}`,
+      html: `
+        <div class="text-left space-y-3 text-xs">
+          <p class="text-slate-300">Tienda: <strong class="text-teal-300">${esc(p.tienda)}</strong> · Cliente: <strong class="text-white">${esc(p.cliente)}</strong></p>
+          <div>
+            <label class="block text-[10px] font-bold uppercase tracking-wider text-slate-400 mb-1">Motivo</label>
+            <select id="swal-err-motivo" class="w-full bg-slate-900 border border-slate-700 rounded-lg p-2.5 text-slate-100 text-xs">
+              <option value="Dirección incorrecta o incompleta">Dirección incorrecta o incompleta</option>
+              <option value="Teléfono incorrecto o no contesta">Teléfono incorrecto o no contesta</option>
+              <option value="Faltan referencias o núm. interior">Faltan referencias o núm. interior</option>
+              <option value="Error en datos de cliente o carga">Error en datos de cliente o carga</option>
+              <option value="Otro error de captura">Otro error de captura</option>
+            </select>
+          </div>
+          <div>
+            <label class="block text-[10px] font-bold uppercase tracking-wider text-slate-400 mb-1">Aclaración para la Tienda *</label>
+            <textarea id="swal-err-det" rows="3" class="w-full bg-slate-900 border border-slate-700 rounded-lg p-2.5 text-slate-100 text-xs" placeholder="Describe qué debe corregir la tienda...">${esc(p.errorCapturaDetalle || '')}</textarea>
+          </div>
+        </div>
+      `,
+      showCancelButton: true,
+      confirmButtonText: 'Enviar a Corregir Datos',
+      cancelButtonText: 'Cancelar',
+      confirmButtonColor: '#e11d48',
+      cancelButtonColor: '#475569',
+      background: '#0d1b2a',
+      color: '#fff',
+      preConfirm: () => {
+        const motivo = (document.getElementById('swal-err-motivo') as HTMLSelectElement)?.value || 'Datos incorrectos';
+        const detalle = (document.getElementById('swal-err-det') as HTMLTextAreaElement)?.value?.trim() || '';
+        if (!detalle) {
+          Swal.showValidationMessage('Escribe la aclaración para que la tienda sepa qué corregir.');
+          return false;
+        }
+        return { motivo, detalle };
+      }
+    }).then((result) => {
+      if (result.isConfirmed && result.value) {
+        const res = reportarErrorCapturaPedido({
+          ticket: p.ticket,
+          motivo: result.value.motivo,
+          detalle: result.value.detalle,
+          origen: 'ADMIN'
+        });
+        if (res.ok) {
+          Swal.fire({
+            icon: 'success',
+            title: 'Enviado a Corrección',
+            text: `Ticket #${p.ticket} pasó a CORREGIR DATOS para ${p.tienda}.`,
+            timer: 1700,
+            showConfirmButton: false,
+            background: '#0d1b2a',
+            color: '#fff'
+          });
+        } else {
+          Swal.fire({ icon: 'error', title: 'Error', text: res.msg || 'No se pudo reportar.', background: '#0d1b2a', color: '#fff' });
+        }
+      }
+    });
+  };
+
   // Trigger archivate (Historial.gs)
   const handleArchivar = () => {
     Swal.fire({
@@ -403,6 +536,69 @@ export const Admin: React.FC = () => {
           </div>
           <span className="text-[10px] font-black uppercase tracking-wider bg-rose-900/60 border border-rose-700 px-2.5 py-1 rounded-full">
             {filtroEstatus === 'REPROGRAMAR POR INCIDENCIA' ? 'Mostrando' : 'Filtrar'}
+          </span>
+        </div>
+      )}
+
+      {corregirDatosCount > 0 && (
+        <div
+          onClick={() => handleToggleFiltro('CORREGIR DATOS')}
+          className={`p-3.5 rounded-xl border cursor-pointer transition flex items-center justify-between ${
+            filtroEstatus === 'CORREGIR DATOS'
+              ? 'bg-rose-950/60 border-rose-400 text-rose-100'
+              : 'bg-rose-950/25 border-rose-800/70 hover:border-rose-600 text-rose-200'
+          }`}
+        >
+          <div className="flex items-center gap-2.5 text-xs font-bold">
+            <AlertTriangle size={16} className="text-rose-400 shrink-0" />
+            <span>
+              {corregirDatosCount} {corregirDatosCount === 1 ? 'Pedido devuelto a Tienda' : 'Pedidos devueltos a Tienda'} en estatus CORREGIR DATOS
+            </span>
+          </div>
+          <span className="text-[10px] font-black uppercase tracking-wider bg-rose-900/60 border border-rose-700 px-2.5 py-1 rounded-full shrink-0">
+            {filtroEstatus === 'CORREGIR DATOS' ? 'Mostrando' : 'Filtrar'}
+          </span>
+        </div>
+      )}
+
+      {recargadoCount > 0 && (
+        <div
+          onClick={() => handleToggleFiltro('RECARGADO')}
+          className={`p-3.5 rounded-xl border cursor-pointer transition flex items-center justify-between ${
+            filtroEstatus === 'RECARGADO'
+              ? 'bg-cyan-950/60 border-cyan-400 text-cyan-100'
+              : 'bg-cyan-950/25 border-cyan-800/70 hover:border-cyan-600 text-cyan-200'
+          }`}
+        >
+          <div className="flex items-center gap-2.5 text-xs font-bold">
+            <CheckCircle2 size={16} className="text-cyan-400 shrink-0" />
+            <span>
+              {recargadoCount} {recargadoCount === 1 ? 'Pedido corregido por Tienda' : 'Pedidos corregidos por Tienda'} (RECARGADO) listo{recargadoCount === 1 ? '' : 's'} para Logística
+            </span>
+          </div>
+          <span className="text-[10px] font-black uppercase tracking-wider bg-cyan-900/60 border border-cyan-700 px-2.5 py-1 rounded-full shrink-0">
+            {filtroEstatus === 'RECARGADO' ? 'Mostrando' : 'Filtrar'}
+          </span>
+        </div>
+      )}
+
+      {enPaqueteriaCount > 0 && (
+        <div
+          onClick={() => handleToggleFiltro('EN PAQUETERÍA')}
+          className={`p-3.5 rounded-xl border cursor-pointer transition flex items-center justify-between ${
+            filtroEstatus === 'EN PAQUETERÍA'
+              ? 'bg-sky-950/60 border-sky-500 text-sky-200'
+              : 'bg-sky-950/25 border-sky-900/60 hover:border-sky-700 text-sky-300'
+          }`}
+        >
+          <div className="flex items-center gap-2.5 text-xs font-bold">
+            <Package size={16} className="text-sky-400 shrink-0" />
+            <span>
+              {enPaqueteriaCount} {enPaqueteriaCount === 1 ? 'Pedido enviado' : 'Pedidos enviados'} por Paquetería Externa en tránsito
+            </span>
+          </div>
+          <span className="text-[10px] font-black uppercase tracking-wider bg-sky-900/60 border border-sky-700 px-2.5 py-1 rounded-full shrink-0">
+            {filtroEstatus === 'EN PAQUETERÍA' ? 'Mostrando' : 'Filtrar'}
           </span>
         </div>
       )}
@@ -530,7 +726,7 @@ export const Admin: React.FC = () => {
             <Search className="absolute left-3 top-1/2 -translate-y-1/2 text-slate-400" size={17} />
             <input 
               type="text" 
-              placeholder="Buscar por ticket, tienda, cliente..."
+              placeholder="Buscar por ticket, tienda, cliente, chofer o paquetería..."
               value={buscarPed}
               onChange={(e) => setBuscarPed(e.target.value)}
               className="w-full bg-slate-900 border border-slate-800 focus:border-indigo-500 text-slate-100 rounded-xl py-3 pl-11 pr-4 text-xs focus:outline-none"
@@ -576,6 +772,34 @@ export const Admin: React.FC = () => {
                       </p>
                     )}
 
+                    {(p.estatus === 'CORREGIR DATOS' || p.estatus === 'RECARGADO') && p.errorCapturaMotivo && (
+                      <div className={`rounded-lg p-2.5 text-[11px] space-y-1 border ${
+                        p.estatus === 'RECARGADO'
+                          ? 'bg-cyan-950/30 border-cyan-700/70'
+                          : 'bg-rose-950/35 border-rose-800/80'
+                      }`}>
+                        <div className={`flex items-center justify-between gap-2 ${
+                          p.estatus === 'RECARGADO' ? 'text-cyan-300' : 'text-rose-300'
+                        }`}>
+                          <span className="font-extrabold uppercase tracking-wider text-[9px] flex items-center gap-1">
+                            {p.estatus === 'RECARGADO' ? <CheckCircle2 size={11} /> : <AlertTriangle size={11} />}
+                            {p.estatus === 'RECARGADO' ? 'Datos Corregidos por Tienda' : `Error Captura (${p.errorCapturaReportadoPor || 'LOGISTICA'})`}
+                          </span>
+                          {(p.estatus === 'RECARGADO' ? p.errorCapturaCorregidoFecha : p.errorCapturaFecha) && (
+                            <span className="font-mono text-[9px] opacity-80">
+                              {formatedDisplayDateTime((p.estatus === 'RECARGADO' ? p.errorCapturaCorregidoFecha : p.errorCapturaFecha) || '')}
+                            </span>
+                          )}
+                        </div>
+                        <p className="font-bold text-slate-100">{p.errorCapturaMotivo}</p>
+                        {p.errorCapturaDetalle && (
+                          <p className="text-slate-200/90 bg-slate-950/60 p-1.5 rounded italic whitespace-pre-wrap break-words">
+                            {p.errorCapturaDetalle}
+                          </p>
+                        )}
+                      </div>
+                    )}
+
                     {p.incidenciaMotivo && (
                       <div className="bg-rose-950/30 border border-rose-800/70 rounded-lg p-2.5 text-[11px] space-y-1">
                         <div className="flex items-center justify-between gap-2 text-rose-400">
@@ -598,27 +822,71 @@ export const Admin: React.FC = () => {
                       </div>
                     )}
 
+                    {(p.tipoEnvio === 'PAQUETERIA' || p.estatus === 'EN PAQUETERÍA' || p.paqueteriaNombre) && (
+                      <div className="bg-sky-950/35 border border-sky-800/70 rounded-xl p-2.5 text-[11px] space-y-1">
+                        <div className="flex items-center justify-between gap-2">
+                          <span className="font-extrabold text-sky-300 uppercase tracking-wide flex items-center gap-1.5">
+                            <Package size={12} className="text-sky-400 shrink-0" />
+                            {p.paqueteriaNombre || 'Paquetería Externa'}
+                          </span>
+                          <span className="font-mono font-black text-emerald-400 tabular-nums whitespace-nowrap shrink-0">
+                            ${Number(p.paqueteriaCosto || 0).toLocaleString('es-MX', { minimumFractionDigits: 2, maximumFractionDigits: 2 })} MXN
+                          </span>
+                        </div>
+                        <div className="flex flex-wrap items-center justify-between gap-2 text-[10px] text-slate-300 font-mono">
+                          <span>Guía: <strong className="text-slate-100">{p.paqueteriaGuia || '—'}</strong></span>
+                          {p.dateenv && <span>Envío: {formatedDisplayDate(p.dateenv)}</span>}
+                        </div>
+                      </div>
+                    )}
+
                     <div className="pills-row">
                       {p.chofer && (
                         <span className="pill orange text-[10px]"><Plus size={10} /> {p.chofer}</span>
                       )}
-                      {p.dateenv && (
+                      {p.dateenv && !(p.tipoEnvio === 'PAQUETERIA' || p.estatus === 'EN PAQUETERÍA' || p.paqueteriaNombre) && (
                         <span className="pill orange text-[10px]"><Calendar size={10} /> {formatedDisplayDate(p.dateenv)}</span>
                       )}
                       {p.orden && (
                         <span className="pill orange text-[10px] font-bold"><Plus size={10} /> Parada #{p.orden}</span>
                       )}
                     </div>
+
+                    {(p.satisfaccion || p.comentarioCliente || p.firmaCliente) && (
+                      <SatisfaccionEntregaCard pedido={p} compact />
+                    )}
                   </div>
 
                   <div className="flex justify-between items-center gap-2 pt-4 border-t border-slate-800/85 mt-4">
-                    <button 
-                      onClick={() => handleOpenEditPedido(p)}
-                      className="text-xs font-bold text-slate-200 bg-slate-800 hover:bg-slate-750 px-3.5 py-2 rounded-lg cursor-pointer transition border border-slate-700/60 flex items-center gap-1.5"
-                    >
-                      <Edit2 size={12} />
-                      Modificar
-                    </button>
+                    <div className="flex items-center gap-1.5 flex-wrap">
+                      <button 
+                        onClick={() => handleOpenEditPedido(p)}
+                        className="text-xs font-bold text-slate-200 bg-slate-800 hover:bg-slate-750 px-3 py-2 rounded-lg cursor-pointer transition border border-slate-700/60 flex items-center gap-1.5"
+                      >
+                        <Edit2 size={12} />
+                        Modificar
+                      </button>
+                      {p.estatus !== 'FINALIZADO' && (
+                        <button
+                          onClick={() => handleReportarErrorAdmin(p)}
+                          title="Reportar error de captura a la Tienda"
+                          className="text-xs font-bold text-rose-300 bg-rose-950/60 hover:bg-rose-800 hover:text-white px-2.5 py-2 rounded-lg cursor-pointer transition border border-rose-800/80 flex items-center gap-1 whitespace-nowrap shrink-0"
+                        >
+                          <AlertTriangle size={12} />
+                          Incidencia
+                        </button>
+                      )}
+                      {p.estatus !== 'FINALIZADO' && (
+                        <button
+                          onClick={() => handleFinalizarOficinaAdmin(p)}
+                          title="Finalizar pedido desde oficina"
+                          className="text-xs font-bold text-emerald-300 bg-emerald-950/70 hover:bg-emerald-800 hover:text-white px-3 py-2 rounded-lg cursor-pointer transition border border-emerald-800/80 flex items-center gap-1.5 whitespace-nowrap shrink-0"
+                        >
+                          <CheckCircle2 size={12} />
+                          Finalizar
+                        </button>
+                      )}
+                    </div>
                     <div className="flex gap-1 items-center">
                       {p.fotoUrl && (
                         <button 
@@ -925,9 +1193,10 @@ export const Admin: React.FC = () => {
                       className="p-4 flex flex-col sm:flex-row justify-between items-start sm:items-center gap-3 text-xs hover:bg-slate-800/40 cursor-pointer transition"
                     >
                       <div>
-                        <div className="flex items-center gap-2">
+                        <div className="flex items-center gap-2 flex-wrap">
                           <span className="font-bold text-slate-200">📦 ENTREGA #{h.ticket}</span>
                           <span className="bg-indigo-950 text-indigo-400 border border-indigo-900 px-2 py-0.5 rounded text-[9px] uppercase font-bold">{h.tienda}</span>
+                          <SatisfaccionBadge satisfaccion={h.satisfaccion} />
                         </div>
                         <p className="font-semibold text-slate-300 mt-1 flex items-center gap-1.5">
                           Cliente: {h.cliente}
@@ -940,7 +1209,9 @@ export const Admin: React.FC = () => {
                         <p className="bg-slate-850 px-2 py-1 rounded inline-block text-slate-300 border border-slate-800">
                           Entregado: {formatedDisplayDateTime(h.fechaFinalizado) || h.fechaFinalizado || '—'}
                         </p>
-                        <p className="block">Chofer finalizador: {h.chofer} · Receptor: {h.receptor || '—'}</p>
+                        <p className="block">
+                          {h.paqueteriaNombre ? `Paquetería: ${h.paqueteriaNombre}` : `Chofer finalizador: ${h.chofer || 'Oficina'}`} · Receptor: {h.receptor || '—'}
+                        </p>
                       </div>
                     </div>
                   ))}
@@ -1000,7 +1271,9 @@ export const Admin: React.FC = () => {
                     proveedores,
                     tiendas,
                     unidades,
+                    paqueterias,
                     kilometrajes,
+                    cargasGasolina,
                     historialEntregas,
                     historialRecolecciones
                   }, null, 2));
@@ -1040,6 +1313,7 @@ export const Admin: React.FC = () => {
                 { id: 'DB_PROVEEDORES', label: '🛒 Catálogo Proveedores', count: proveedores.length },
                 { id: 'DB_TIENDAS', label: '🏢 Catálogo Sucursales', count: tiendas.length },
                 { id: 'DB_UNIDADES', label: '🚚 Catálogo Unidades', count: unidades.length },
+                { id: 'DB_PAQUETERIAS', label: '📦 Catálogo Paqueterías', count: paqueterias.length },
                 { id: 'DB_HIST_ENTREGAS', label: '📦 Historial Entregas', count: historialEntregas.length },
                 { id: 'DB_HIST_RECOLECCIONES', label: '🚚 Historial Recolecciones', count: historialRecolecciones.length }
               ].map(catalog => {
@@ -1108,6 +1382,8 @@ export const Admin: React.FC = () => {
                                   if (Array.isArray(parsed.choferes)) reemplazarTablaDirecta('DB_CHOFERES', parsed.choferes);
                                   if (Array.isArray(parsed.proveedores)) reemplazarTablaDirecta('DB_PROVEEDORES', parsed.proveedores);
                                   if (Array.isArray(parsed.tiendas)) reemplazarTablaDirecta('DB_TIENDAS', parsed.tiendas);
+                                  if (Array.isArray(parsed.unidades)) reemplazarTablaDirecta('DB_UNIDADES', parsed.unidades);
+                                  if (Array.isArray(parsed.paqueterias)) reemplazarTablaDirecta('DB_PAQUETERIAS', parsed.paqueterias);
                                   if (Array.isArray(parsed.historialEntregas)) reemplazarTablaDirecta('DB_HIST_ENTREGAS', parsed.historialEntregas);
                                   if (Array.isArray(parsed.historialRecolecciones)) reemplazarTablaDirecta('DB_HIST_RECOLECCIONES', parsed.historialRecolecciones);
                                   
@@ -2031,8 +2307,14 @@ export const Admin: React.FC = () => {
                   </span>
                 </div>
                 <div>
-                  <span className="block text-[9px] uppercase font-bold text-slate-500 tracking-wider">Chofer Finalizador</span>
-                  <span className="text-xs text-slate-200 font-bold">{selectedHistItem.item.chofer || '—'}</span>
+                  <span className="block text-[9px] uppercase font-bold text-slate-500 tracking-wider">
+                    {selectedHistItem.type === 'Entrega' && selectedHistItem.item.paqueteriaNombre ? 'Paquetería Externa' : 'Chofer Finalizador'}
+                  </span>
+                  <span className="text-xs text-slate-200 font-bold">
+                    {selectedHistItem.type === 'Entrega' && selectedHistItem.item.paqueteriaNombre
+                      ? selectedHistItem.item.paqueteriaNombre
+                      : (selectedHistItem.item.chofer || 'Oficina / Sin asignar')}
+                  </span>
                 </div>
               </div>
 
@@ -2099,6 +2381,28 @@ export const Admin: React.FC = () => {
                     </div>
                   )}
 
+                  {(selectedHistItem.item.tipoEnvio === 'PAQUETERIA' || selectedHistItem.item.paqueteriaNombre) && (
+                    <div className="bg-sky-950/30 border border-sky-800/70 p-4 rounded-xl space-y-2">
+                      <span className="block text-[10px] uppercase font-bold text-sky-400 tracking-wider">Envío por Paquetería Externa</span>
+                      <div className="grid grid-cols-1 md:grid-cols-3 gap-3 text-xs">
+                        <div>
+                          <span className="block text-[9px] uppercase font-semibold text-slate-400">Empresa</span>
+                          <p className="font-bold text-slate-100">{selectedHistItem.item.paqueteriaNombre || '—'}</p>
+                        </div>
+                        <div>
+                          <span className="block text-[9px] uppercase font-semibold text-slate-400">Costo Envío</span>
+                          <p className="font-mono font-bold text-emerald-400 tabular-nums">
+                            ${Number(selectedHistItem.item.paqueteriaCosto || 0).toLocaleString('es-MX', { minimumFractionDigits: 2, maximumFractionDigits: 2 })} MXN
+                          </p>
+                        </div>
+                        <div>
+                          <span className="block text-[9px] uppercase font-semibold text-slate-400">Guía / Rastreo</span>
+                          <p className="font-mono text-slate-200">{selectedHistItem.item.paqueteriaGuia || '—'}</p>
+                        </div>
+                      </div>
+                    </div>
+                  )}
+
                   {selectedHistItem.item.obsLogistica && (
                     <div>
                       <span className="block text-[10px] uppercase font-semibold text-slate-400 tracking-wide mb-1">Observaciones Logística</span>
@@ -2114,6 +2418,10 @@ export const Admin: React.FC = () => {
                         <p className="text-xs text-rose-100/90 italic">{selectedHistItem.item.incidenciaDetalle}</p>
                       )}
                     </div>
+                  )}
+
+                  {(selectedHistItem.item.satisfaccion || selectedHistItem.item.comentarioCliente || selectedHistItem.item.firmaCliente) && (
+                    <SatisfaccionEntregaCard pedido={selectedHistItem.item} />
                   )}
                 </div>
               ) : (
@@ -2263,10 +2571,13 @@ const badgePedido = (est: string) => {
   const e = est.toUpperCase();
   const base = "text-[9px] font-extrabold px-2.5 py-0.5 rounded-full uppercase border shadow-inner shrink-0";
   if (e === 'CARGADO') return <span className={`${base} bg-indigo-950 text-indigo-400 border-indigo-900`}>{est}</span>;
+  if (e === 'RECARGADO') return <span className={`${base} bg-cyan-950 text-cyan-300 border-cyan-700`}>{est}</span>;
+  if (e === 'CORREGIR DATOS') return <span className={`${base} bg-rose-950 text-rose-300 border-rose-700`}>{est}</span>;
   if (["PENDIENTE", "EN PROCESO / COMPRA", "PARCIAL", "ENTREGA INMEDIATA"].includes(e)) return <span className={`${base} bg-amber-950 text-amber-500 border-amber-900`}>{est}</span>;
   if (e === 'REVISADO') return <span className={`${base} bg-slate-800 text-slate-400 border-slate-700`}>{est}</span>;
   if (e === 'PROGRAMADO') return <span className={`${base} bg-orange-950 text-orange-400 border-orange-900`}>{est}</span>;
   if (e === 'EN RUTA') return <span className={`${base} bg-teal-950 text-teal-400 border-teal-900`}>{est}</span>;
+  if (e === 'EN PAQUETERÍA') return <span className={`${base} bg-sky-950 text-sky-300 border-sky-800`}>{est}</span>;
   if (e === 'FINALIZADO') return <span className={`${base} bg-emerald-950 text-emerald-400 border-emerald-900`}>{est}</span>;
   if (e === 'REPROGRAMAR POR INCIDENCIA') return <span className={`${base} bg-rose-950 text-rose-400 border-rose-800`}>{est}</span>;
   return <span className={`${base} bg-slate-850 text-slate-450 border-slate-750`}>{est}</span>;

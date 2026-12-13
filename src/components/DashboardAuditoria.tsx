@@ -1,5 +1,5 @@
 import React, { useState, useEffect, useMemo } from 'react';
-import { useLogistika } from '../context/LogistikaContext';
+import { useLogistika, normalizarFecha } from '../context/LogistikaContext';
 import { 
   procesarDatosAuditoria, 
   obtenerPreciosCombustible, 
@@ -9,7 +9,8 @@ import {
   PRECIOS_COMBUSTIBLE_DEFAULT,
   NOMBRES_MESES,
   formatearMesNombre,
-  ResumenGasolinaRealExport
+  ResumenGasolinaRealExport,
+  ResumenPaqueteriaExport
 } from '../services/auditoriaService';
 import { 
   BarChart3, 
@@ -26,7 +27,8 @@ import {
   Info,
   Car,
   DollarSign,
-  ArrowUpRight
+  ArrowUpRight,
+  Package
 } from 'lucide-react';
 import Swal from 'sweetalert2';
 
@@ -36,7 +38,7 @@ interface Props {
 }
 
 export const DashboardAuditoria: React.FC<Props> = ({ onBackToAuditLogs, onOpenGasolinaReal }) => {
-  const { kilometrajes, unidades, cargasGasolina } = useLogistika();
+  const { kilometrajes, unidades, cargasGasolina, pedidos, historialEntregas } = useLogistika();
 
   // Filters & Parameters
   const [filtroPeriodo, setFiltroPeriodo] = useState<string>('JUL_SEP_2026');
@@ -154,13 +156,74 @@ export const DashboardAuditoria: React.FC<Props> = ({ onBackToAuditLogs, onOpenG
     };
   }, [cargasGasolina, unidades, processedData, filtroPeriodo, filtroChofer]);
 
+  // Process External Carrier Shipments across active + archived orders (deduplicated by ticket)
+  const paqueteriaSummary = useMemo<ResumenPaqueteriaExport>(() => {
+    const porTicket = new Map<string, any>();
+    [...historialEntregas, ...pedidos].forEach(p => {
+      if (p.ticket) porTicket.set(p.ticket.toUpperCase(), p);
+    });
+
+    const enviosPaq = Array.from(porTicket.values()).filter(p => {
+      const esPaq = p.tipoEnvio === 'PAQUETERIA' || p.estatus === 'EN PAQUETERÍA' || Boolean(p.paqueteriaNombre);
+      if (!esPaq) return false;
+      const fechaBase = normalizarFecha(p.dateenv || p.fecha || '');
+      const mesKey = fechaBase.substring(0, 7);
+      if (filtroPeriodo !== 'TODOS') {
+        if (filtroPeriodo === 'JUL_SEP_2026') {
+          if (!['2026-07', '2026-08', '2026-09'].includes(mesKey)) return false;
+        } else if (mesKey !== filtroPeriodo) {
+          return false;
+        }
+      }
+      return true;
+    });
+
+    const totalEnvios = enviosPaq.length;
+    const costoTotal = enviosPaq.reduce((acc, p) => acc + (Number(p.paqueteriaCosto) || 0), 0);
+    const costoPromedio = totalEnvios > 0 ? costoTotal / totalEnvios : 0;
+    const gastoFlotillaBase = gasolinaRealSummary.totalMontoReal > 0
+      ? gasolinaRealSummary.totalMontoReal
+      : processedData.kpis.gastoCombustibleTotal;
+    const gastoTotalLogistico = costoTotal + gastoFlotillaBase;
+    const porcentajeSobreTotalLogistico = gastoTotalLogistico > 0 ? (costoTotal / gastoTotalLogistico) * 100 : 0;
+
+    const groups: Record<string, { paqueteria: string; envios: number; costoTotal: number }> = {};
+    enviosPaq.forEach(p => {
+      const nombre = (p.paqueteriaNombre || 'SIN ESPECIFICAR').toUpperCase().trim();
+      if (!groups[nombre]) {
+        groups[nombre] = { paqueteria: nombre, envios: 0, costoTotal: 0 };
+      }
+      groups[nombre].envios += 1;
+      groups[nombre].costoTotal += Number(p.paqueteriaCosto) || 0;
+    });
+
+    const filas = Object.values(groups)
+      .map(g => ({
+        paqueteria: g.paqueteria,
+        envios: g.envios,
+        costoTotal: g.costoTotal,
+        costoPromedio: g.envios > 0 ? g.costoTotal / g.envios : 0,
+        porcentajeGasto: costoTotal > 0 ? (g.costoTotal / costoTotal) * 100 : 0
+      }))
+      .sort((a, b) => b.costoTotal - a.costoTotal);
+
+    return {
+      totalEnvios,
+      costoTotal,
+      costoPromedio,
+      gastoFlotillaTotal: gastoFlotillaBase,
+      porcentajeSobreTotalLogistico,
+      filas
+    };
+  }, [pedidos, historialEntregas, filtroPeriodo, gasolinaRealSummary, processedData.kpis.gastoCombustibleTotal]);
+
   // Handle Export to CSV
   const handleExportCSV = () => {
     let periodoLabel = 'Julio - Septiembre 2026';
     if (filtroPeriodo === 'TODOS') periodoLabel = 'Año Completo 2026';
     else if (filtroPeriodo !== 'JUL_SEP_2026') periodoLabel = formatearMesNombre(filtroPeriodo);
     
-    exportarAuditoriaCSV(processedData, periodoLabel, gasolinaRealSummary);
+    exportarAuditoriaCSV(processedData, periodoLabel, gasolinaRealSummary, paqueteriaSummary);
   };
 
   // Handle Print / Save as PDF
@@ -872,6 +935,116 @@ export const DashboardAuditoria: React.FC<Props> = ({ onBackToAuditLogs, onOpenG
                     {gasolinaRealSummary.diferenciaMxn > 0 ? '+' : ''}
                     ${gasolinaRealSummary.diferenciaMxn.toLocaleString('es-MX', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}
                   </td>
+                </tr>
+              </tbody>
+            </table>
+          </div>
+        )}
+      </div>
+
+      {/* SECTION 5: ENVÍOS POR PAQUETERÍA EXTERNA VS FLOTILLA */}
+      <div className="bg-slate-900 border border-slate-800 rounded-xl overflow-hidden shadow-sm print:bg-white print:border-slate-300">
+        <div className="p-4 border-b border-slate-800 flex flex-wrap items-center justify-between gap-3 print:border-slate-300">
+          <div className="flex items-center gap-2">
+            <div className="w-1.5 h-4 bg-sky-500 rounded-full"></div>
+            <h2 className="text-sm font-bold text-slate-100 tracking-wide uppercase print:text-black">
+              5. Envíos por Paquetería Externa (Comparativa vs. Flotilla)
+            </h2>
+          </div>
+          <span className="text-[11px] text-slate-400 font-mono">
+            {paqueteriaSummary.totalEnvios} {paqueteriaSummary.totalEnvios === 1 ? 'envío externo' : 'envíos externos'} en el periodo
+          </span>
+        </div>
+
+        {/* Summary Strip */}
+        <div className="grid grid-cols-2 lg:grid-cols-4 gap-px bg-slate-800 border-b border-slate-800 print:bg-slate-200 print:border-slate-300">
+          <div className="bg-slate-950/60 p-4 print:bg-white">
+            <span className="text-[10px] font-bold uppercase tracking-wider text-slate-400 block">
+              Envíos Paquetería
+            </span>
+            <span className="text-lg font-black font-mono tabular-nums text-sky-400 print:text-black">
+              {paqueteriaSummary.totalEnvios}
+            </span>
+          </div>
+          <div className="bg-slate-950/60 p-4 print:bg-white">
+            <span className="text-[10px] font-bold uppercase tracking-wider text-slate-400 block">
+              Gasto Paqueterías
+            </span>
+            <span className="text-lg font-black font-mono tabular-nums text-emerald-400 print:text-black">
+              ${paqueteriaSummary.costoTotal.toLocaleString('es-MX', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}
+            </span>
+          </div>
+          <div className="bg-slate-950/60 p-4 print:bg-white">
+            <span className="text-[10px] font-bold uppercase tracking-wider text-slate-400 block">
+              Promedio / Envío
+            </span>
+            <span className="text-lg font-black font-mono tabular-nums text-slate-100 print:text-black">
+              ${paqueteriaSummary.costoPromedio.toLocaleString('es-MX', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}
+            </span>
+          </div>
+          <div className="bg-slate-950/60 p-4 print:bg-white">
+            <span className="text-[10px] font-bold uppercase tracking-wider text-slate-400 block">
+              % vs. Gasto Flotilla
+            </span>
+            <span className="text-lg font-black font-mono tabular-nums text-amber-400 print:text-black">
+              {paqueteriaSummary.porcentajeSobreTotalLogistico.toFixed(1)}%
+            </span>
+            <span className="block text-[10px] text-slate-500 font-mono">
+              Flotilla: ${paqueteriaSummary.gastoFlotillaTotal.toLocaleString('es-MX', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}
+            </span>
+          </div>
+        </div>
+
+        {paqueteriaSummary.filas.length === 0 ? (
+          <div className="p-6 text-center text-xs text-slate-400">
+            No se encontraron envíos por paquetería externa registrados en este periodo.
+          </div>
+        ) : (
+          <div className="overflow-x-auto">
+            <table className="w-full text-left text-xs text-slate-300 print:text-black">
+              <thead className="bg-slate-950/60 text-slate-400 uppercase text-[10px] tracking-wider border-b border-slate-800 print-table-th">
+                <tr>
+                  <th className="py-3 px-4 font-bold">Empresa de Paquetería</th>
+                  <th className="py-3 px-3 font-bold text-center">Envíos</th>
+                  <th className="py-3 px-3 font-bold text-right">Costo Total (MXN)</th>
+                  <th className="py-3 px-3 font-bold text-right">Promedio / Envío</th>
+                  <th className="py-3 px-4 font-bold text-right">% del Gasto Paquetería</th>
+                </tr>
+              </thead>
+              <tbody className="divide-y divide-slate-800/60 print:divide-slate-200 font-medium">
+                {paqueteriaSummary.filas.map(f => (
+                  <tr key={f.paqueteria} className="hover:bg-slate-800/40 transition">
+                    <td className="py-2.5 px-4 font-bold text-slate-100 print:text-black flex items-center gap-2">
+                      <Package size={13} className="text-sky-400 print:hidden" />
+                      {f.paqueteria}
+                    </td>
+                    <td className="py-2.5 px-3 text-center font-mono tabular-nums">{f.envios}</td>
+                    <td className="py-2.5 px-3 text-right font-mono tabular-nums font-bold text-emerald-400 print:text-black">
+                      ${f.costoTotal.toLocaleString('es-MX', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}
+                    </td>
+                    <td className="py-2.5 px-3 text-right font-mono tabular-nums text-slate-300 print:text-black">
+                      ${f.costoPromedio.toLocaleString('es-MX', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}
+                    </td>
+                    <td className="py-2.5 px-4 text-right font-mono tabular-nums text-sky-300 print:text-black">
+                      {f.porcentajeGasto.toFixed(1)}%
+                    </td>
+                  </tr>
+                ))}
+
+                <tr className="bg-slate-950/90 font-bold border-t-2 border-slate-700 print:border-black print:bg-slate-100 text-slate-100 print:text-black">
+                  <td className="py-3 px-4 uppercase tracking-wider text-[11px]">
+                    TOTAL PAQUETERÍA EXTERNA
+                  </td>
+                  <td className="py-3 px-3 text-center font-mono tabular-nums">
+                    {paqueteriaSummary.totalEnvios}
+                  </td>
+                  <td className="py-3 px-3 text-right font-mono tabular-nums text-emerald-400 print:text-black text-sm">
+                    ${paqueteriaSummary.costoTotal.toLocaleString('es-MX', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}
+                  </td>
+                  <td className="py-3 px-3 text-right font-mono tabular-nums text-slate-300 print:text-black">
+                    ${paqueteriaSummary.costoPromedio.toLocaleString('es-MX', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}
+                  </td>
+                  <td className="py-3 px-4 text-right font-mono tabular-nums">100.0%</td>
                 </tr>
               </tbody>
             </table>

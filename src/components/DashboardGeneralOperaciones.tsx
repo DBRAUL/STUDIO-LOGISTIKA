@@ -11,8 +11,10 @@ import {
   Printer,
   Timer,
   Grid3X3,
-  Zap
+  Zap,
+  MessageSquareHeart
 } from 'lucide-react';
+import { SatisfaccionBadge } from './SatisfaccionEntregaCard';
 import {
   computeDashboardMetrics,
   formatDurationHuman,
@@ -51,7 +53,9 @@ export const DashboardGeneralOperaciones: React.FC<Props> = ({
     tiemposGlobales,
     mesesOrdenados,
     matrizSucursalMes,
-    pedidosActivosEnRuta
+    pedidosActivosEnRuta,
+    satisfaccionGlobal,
+    comentariosClientesRecientes
   } = metrics;
 
   const pedidosActivosTop = pedidosActivosEnRuta.slice(0, 15);
@@ -890,12 +894,19 @@ export const DashboardGeneralOperaciones: React.FC<Props> = ({
                           ? 'bg-amber-950 text-amber-400 border border-amber-800/60 animate-pulse'
                           : p.estatus === 'CARGADO'
                           ? 'bg-blue-950 text-blue-400 border border-blue-800/60'
-                          : p.estatus === 'REPROGRAMAR POR INCIDENCIA'
+                          : p.estatus === 'RECARGADO'
+                          ? 'bg-cyan-950 text-cyan-300 border border-cyan-700'
+                          : p.estatus === 'CORREGIR DATOS' || p.estatus === 'REPROGRAMAR POR INCIDENCIA'
                           ? 'bg-rose-950 text-rose-400 border border-rose-800/70'
                           : 'bg-indigo-950 text-indigo-400 border border-indigo-800/60'
                       }`}>
                         {p.estatus}
                       </span>
+                      {p.errorCapturaMotivo && (
+                        <p className="text-[10px] text-rose-300 mt-1 font-medium">
+                          {p.errorCapturaMotivo}{p.errorCapturaDetalle ? `: ${p.errorCapturaDetalle}` : ''}
+                        </p>
+                      )}
                       {p.incidenciaMotivo && (
                         <p className="text-[10px] text-rose-300 mt-1 font-medium">
                           {p.incidenciaMotivo}{p.incidenciaDetalle ? `: ${p.incidenciaDetalle}` : ''}
@@ -915,6 +926,149 @@ export const DashboardGeneralOperaciones: React.FC<Props> = ({
           <span>
             <strong>Nota Operativa:</strong> Este dashboard consolida {totalRegistros} registros extraídos directamente de la base de datos de pedidos y entregas, incluyendo tiempos promedio medidos de CARGADO a FINALIZADO sobre {tiemposGlobales.medidos} pedidos cerrados.
           </span>
+        </div>
+      </div>
+
+      {/* Section 6: SATISFACCIÓN DEL CLIENTE EN ENTREGAS */}
+      <div className="bg-slate-900 border border-slate-800 rounded-2xl overflow-hidden shadow">
+        <div className="p-5 border-b border-slate-800 bg-slate-950/60 flex flex-col sm:flex-row justify-between items-start sm:items-center gap-3">
+          <div>
+            <div className="flex items-center gap-2">
+              <span className="w-6 h-6 rounded-lg bg-emerald-950 text-emerald-400 font-bold font-mono text-xs flex items-center justify-center border border-emerald-900/50">
+                6
+              </span>
+              <h3 className="font-extrabold text-sm uppercase tracking-wider text-slate-200 flex items-center gap-2">
+                <MessageSquareHeart size={15} className="text-emerald-400" />
+                Satisfacción del Cliente y Firmas de Conformidad
+              </h3>
+            </div>
+            <p className="text-[11px] text-slate-400 mt-1 pl-8">
+              Evaluación recopilada por los choferes al entregar el pedido (opcional para el cliente).
+            </p>
+          </div>
+          <span className="text-xs bg-emerald-950/60 border border-emerald-900/60 text-emerald-300 px-3 py-1 rounded-full font-mono font-bold">
+            {satisfaccionGlobal.evaluados} Evaluaciones · {satisfaccionGlobal.conFirma} Firmas
+          </span>
+        </div>
+
+        <div className="grid grid-cols-2 lg:grid-cols-4 gap-4 p-5 bg-slate-950/40 border-b border-slate-800/80">
+          <div className="bg-slate-900/90 border border-emerald-900/50 rounded-xl p-4">
+            <span className="block text-[10px] font-bold uppercase tracking-wider text-emerald-400">
+              😊 Alegre / Satisfecho
+            </span>
+            <span className="block text-2xl font-black text-emerald-300 font-display mt-1">
+              {satisfaccionGlobal.alegres}
+            </span>
+            <span className="block text-[11px] text-slate-500 font-mono mt-0.5">
+              {satisfaccionGlobal.evaluados > 0 ? `${satisfaccionGlobal.pctAlegres}% de evaluados` : 'Sin evaluaciones aún'}
+            </span>
+          </div>
+
+          <div className="bg-slate-900/90 border border-amber-900/50 rounded-xl p-4">
+            <span className="block text-[10px] font-bold uppercase tracking-wider text-amber-400">
+              😐 Normal
+            </span>
+            <span className="block text-2xl font-black text-amber-300 font-display mt-1">
+              {satisfaccionGlobal.normales}
+            </span>
+            <span className="block text-[11px] text-slate-500 font-mono mt-0.5">
+              Servicio estándar
+            </span>
+          </div>
+
+          <div className={`bg-slate-900/90 border rounded-xl p-4 ${satisfaccionGlobal.enojados > 0 ? 'border-rose-600/80 bg-rose-950/20' : 'border-slate-800'}`}>
+            <span className="block text-[10px] font-bold uppercase tracking-wider text-rose-400">
+              😠 Enojado / Seguimiento
+            </span>
+            <span className="block text-2xl font-black text-rose-400 font-display mt-1">
+              {satisfaccionGlobal.enojados}
+            </span>
+            <span className="block text-[11px] text-slate-500 font-mono mt-0.5">
+              {satisfaccionGlobal.enojados > 0 ? 'Requiere atención prioritaria' : 'Sin quejas registradas'}
+            </span>
+          </div>
+
+          <div className="bg-slate-900/90 border border-slate-800 rounded-xl p-4">
+            <span className="block text-[10px] font-bold uppercase tracking-wider text-cyan-400">
+              ✍️ Firmas & Comentarios
+            </span>
+            <span className="block text-2xl font-black text-cyan-300 font-display mt-1">
+              {satisfaccionGlobal.conFirma}
+            </span>
+            <span className="block text-[11px] text-slate-500 font-mono mt-0.5">
+              {satisfaccionGlobal.conComentario} con comentario escrito
+            </span>
+          </div>
+        </div>
+
+        <div className="grid grid-cols-1 lg:grid-cols-2 divide-y lg:divide-y-0 lg:divide-x divide-slate-800">
+          {/* Per driver satisfaction */}
+          <div className="overflow-x-auto">
+            <div className="px-4 py-2.5 bg-slate-950/60 border-b border-slate-800 text-[11px] font-extrabold uppercase tracking-wider text-teal-300 font-mono">
+              Evaluación por Chofer
+            </div>
+            <table className="w-full text-left text-xs text-slate-300">
+              <thead className="bg-slate-950 text-[10px] font-bold text-slate-400 uppercase tracking-widest border-b border-slate-800 font-mono">
+                <tr>
+                  <th className="py-2.5 px-4">Chofer</th>
+                  <th className="py-2.5 px-2 text-center">😊</th>
+                  <th className="py-2.5 px-2 text-center">😐</th>
+                  <th className="py-2.5 px-2 text-center">😠</th>
+                  <th className="py-2.5 px-4 text-right">% Alegre</th>
+                </tr>
+              </thead>
+              <tbody className="divide-y divide-slate-800/60">
+                {resumenChoferes.map((ch, idx) => (
+                  <tr key={idx} className="hover:bg-slate-800/30 transition">
+                    <td className="py-2.5 px-4 font-bold text-slate-100">{ch.chofer}</td>
+                    <td className="py-2.5 px-2 text-center font-mono font-bold text-emerald-400">{ch.satisfaccion.alegres}</td>
+                    <td className="py-2.5 px-2 text-center font-mono font-bold text-amber-400">{ch.satisfaccion.normales}</td>
+                    <td className="py-2.5 px-2 text-center font-mono font-bold text-rose-400">{ch.satisfaccion.enojados}</td>
+                    <td className="py-2.5 px-4 text-right font-mono font-bold text-slate-200">
+                      {ch.satisfaccion.evaluados > 0 ? `${ch.satisfaccion.pctAlegres}%` : '—'}
+                    </td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
+
+          {/* Recent customer comments / negative alerts */}
+          <div className="p-4 space-y-2.5 max-h-[320px] overflow-y-auto">
+            <div className="text-[11px] font-extrabold uppercase tracking-wider text-indigo-300 font-mono pb-1 border-b border-slate-800">
+              Comentarios y Alertas Recientes de Clientes
+            </div>
+            {comentariosClientesRecientes.length === 0 ? (
+              <p className="text-xs text-slate-500 py-6 text-center">
+                Aún no hay evaluaciones o comentarios registrados por clientes.
+              </p>
+            ) : (
+              comentariosClientesRecientes.slice(0, 12).map((p, idx) => (
+                <div
+                  key={`${p.ticket}-${idx}`}
+                  className={`p-3 rounded-xl border text-xs space-y-1 ${
+                    p.satisfaccion === 'ENOJADO'
+                      ? 'bg-rose-950/30 border-rose-700/80'
+                      : 'bg-slate-950/60 border-slate-800'
+                  }`}
+                >
+                  <div className="flex items-center justify-between gap-2 flex-wrap">
+                    <div className="flex items-center gap-2">
+                      <span className="font-mono font-black text-indigo-400">#{p.ticket}</span>
+                      <span className="font-bold text-slate-100">{p.cliente}</span>
+                    </div>
+                    <SatisfaccionBadge satisfaccion={p.satisfaccion} />
+                  </div>
+                  {p.comentarioCliente && (
+                    <p className="text-slate-200 italic">"{p.comentarioCliente}"</p>
+                  )}
+                  <p className="text-[10px] text-slate-400 font-mono">
+                    {p.tienda} · Chofer: {p.chofer || 'Oficina'} {p.firmaCliente ? '· ✍️ Firmado' : ''}
+                  </p>
+                </div>
+              ))
+            )}
+          </div>
         </div>
       </div>
     </div>

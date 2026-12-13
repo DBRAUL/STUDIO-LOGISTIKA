@@ -5,10 +5,11 @@
 
 import React, { useState } from 'react';
 import { useLogistika, formatedDisplayDate, formatedDisplayDateTime, normalizarFecha } from '../context/LogistikaContext';
-import { Pedido, Recoleccion, ChoferConfig, ProveedorConfig, TiendaConfig, UnidadConfig } from '../types';
-import { Truck, MapPin, Search, Plus, Settings, Eye, Clock, Calendar, CheckCircle2, ChevronRight, X, Edit2, Trash2, Camera, FileText, Fuel, DollarSign, AlertTriangle } from 'lucide-react';
+import { Pedido, Recoleccion, ChoferConfig, ProveedorConfig, PaqueteriaConfig, TiendaConfig, UnidadConfig } from '../types';
+import { Truck, MapPin, Search, Plus, Settings, Eye, Clock, Calendar, CheckCircle2, ChevronRight, X, Edit2, Trash2, Camera, FileText, Fuel, DollarSign, AlertTriangle, Package, Phone } from 'lucide-react';
 import Swal from 'sweetalert2';
 import { ControlGasolina } from '../components/ControlGasolina';
+import { SatisfaccionEntregaCard } from '../components/SatisfaccionEntregaCard';
 
 export const Logistica: React.FC = () => {
   const {
@@ -16,36 +17,53 @@ export const Logistica: React.FC = () => {
     recolecciones,
     choferes,
     proveedores,
+    paqueterias,
     tiendas,
     unidades,
     cargasGasolina,
     reemplazarTablaDirecta,
     guardarUnidadFichaAdmin,
     guardarServicioConOrden,
+    asignarPaqueteriaPedido,
+    finalizarPedidoOficina,
+    reportarErrorCapturaPedido,
     obtenerSiguienteOrdenGlobal,
     crearNuevaRecoleccion,
     obtenerProyeccionRuta,
     // CRUD wrappers
     agregarChofer, editarChofer, eliminarChofer,
     agregarProveedor, editarProveedor, eliminarProveedor,
+    guardarPaqueteria, eliminarPaqueteria,
     agregarTienda, editarTienda, eliminarTienda
   } = useLogistika();
 
   const [activeTab, setActiveTab] = useState<'ENTREGAS' | 'RECOLECCIONES' | 'GASOLINA'>('ENTREGAS');
   const [buscar, setBuscar] = useState('');
+  const [filtroRapidoEntregas, setFiltroRapidoEntregas] = useState<'TODOS' | 'RECARGADO' | 'CORREGIR DATOS'>('TODOS');
+
+  // Reportar Error de Captura (Logística -> Tienda)
+  const [errorModalOpen, setErrorModalOpen] = useState(false);
+  const [errorPedido, setErrorPedido] = useState<Pedido | null>(null);
+  const [errorMotivo, setErrorMotivo] = useState('Dirección incorrecta o incompleta');
+  const [errorDetalle, setErrorDetalle] = useState('');
 
   // Settings dropdown
   const [showSettings, setShowSettings] = useState(false);
-  const [activeCatalog, setActiveCatalog] = useState<'CHOFERES' | 'PROVEEDORES' | 'TIENDAS' | 'UNIDADES' | null>(null);
+  const [activeCatalog, setActiveCatalog] = useState<'CHOFERES' | 'PROVEEDORES' | 'PAQUETERIAS' | 'TIENDAS' | 'UNIDADES' | null>(null);
 
   // Assignment Modal States
   const [entregasModalOpen, setEntregasModalOpen] = useState(false);
   const [selectedPedido, setSelectedPedido] = useState<Pedido | null>(null);
+  const [editModalidadEnvio, setEditModalidadEnvio] = useState<'CHOFER' | 'PAQUETERIA'>('CHOFER');
   const [editFechaEnvio, setEditFechaEnvio] = useState('');
   const [editChofer, setEditChofer] = useState('');
   const [editEstatusLog, setEditEstatusLog] = useState('REVISADO');
   const [editOrden, setEditOrden] = useState<number | ''>('');
   const [editObsLog, setEditObsLog] = useState('');
+  const [editPaqueteria, setEditPaqueteria] = useState('');
+  const [editPaqueteriaOtra, setEditPaqueteriaOtra] = useState('');
+  const [editPaqueteriaCosto, setEditPaqueteriaCosto] = useState('');
+  const [editPaqueteriaGuia, setEditPaqueteriaGuia] = useState('');
 
   // Assignment Recoleccion Modal States
   const [recsModalOpen, setRecsModalOpen] = useState(false);
@@ -78,18 +96,29 @@ export const Logistica: React.FC = () => {
   const [catalogsNewPrecioCombustible, setCatalogsNewPrecioCombustible] = useState('24.50');
   const [editingItemIdx, setEditingItemIdx] = useState<number | null>(null);
 
+  const recargadosCount = pedidos.filter(p => p.estatus.toUpperCase() === 'RECARGADO').length;
+  const corregirDatosCount = pedidos.filter(p => p.estatus.toUpperCase() === 'CORREGIR DATOS').length;
+
   // Filtering list based on sheet logic
   const displayPedidos = pedidos.filter(p => {
     // Only matching pending logistics statuses
-    const estatusPermitidos = ["CARGADO", "ENTREGA INMEDIATA", "REVISADO", "PROGRAMADO", "EN RUTA", "FINALIZADO", "EN PROCESO / COMPRA", "PARCIAL", "PENDIENTE", "REPROGRAMAR POR INCIDENCIA"];
-    return estatusPermitidos.includes(p.estatus.toUpperCase());
+    const estatusPermitidos = ["RECARGADO", "CORREGIR DATOS", "CARGADO", "ENTREGA INMEDIATA", "REVISADO", "PROGRAMADO", "EN RUTA", "EN PAQUETERÍA", "FINALIZADO", "EN PROCESO / COMPRA", "PARCIAL", "PENDIENTE", "REPROGRAMAR POR INCIDENCIA"];
+    if (!estatusPermitidos.includes(p.estatus.toUpperCase())) return false;
+    if (filtroRapidoEntregas !== 'TODOS' && p.estatus.toUpperCase() !== filtroRapidoEntregas) return false;
+    return true;
   }).filter(p => {
     const q = buscar.toLowerCase();
     return p.ticket.toLowerCase().includes(q) ||
            p.tienda.toLowerCase().includes(q) ||
            p.cliente.toLowerCase().includes(q) ||
            p.estatus.toLowerCase().includes(q) ||
-           (p.chofer || '').toLowerCase().includes(q);
+           (p.chofer || '').toLowerCase().includes(q) ||
+           (p.paqueteriaNombre || '').toLowerCase().includes(q) ||
+           (p.paqueteriaGuia || '').toLowerCase().includes(q);
+  }).sort((a, b) => {
+    const aRec = a.estatus.toUpperCase() === 'RECARGADO' ? 0 : 1;
+    const bRec = b.estatus.toUpperCase() === 'RECARGADO' ? 0 : 1;
+    return aRec - bRec;
   });
 
   const displayRecs = recolecciones.filter(r => {
@@ -101,15 +130,55 @@ export const Logistica: React.FC = () => {
            (r.chofer || '').toLowerCase().includes(q);
   });
 
+  const getTodayMexicoStr = () => new Intl.DateTimeFormat('en-CA', { timeZone: 'America/Mexico_City' }).format(new Date());
+
   // OPEN EDIT FOR DELIVERY SERVICES
   const handleOpenEntrega = (p: Pedido) => {
     setSelectedPedido(p);
-    setEditFechaEnvio(p.dateenv || '');
+    const isPaq = p.tipoEnvio === 'PAQUETERIA' || p.estatus === 'EN PAQUETERÍA' || Boolean(p.paqueteriaNombre);
+    setEditModalidadEnvio(isPaq ? 'PAQUETERIA' : 'CHOFER');
+    setEditFechaEnvio(p.dateenv ? normalizarFecha(p.dateenv) : getTodayMexicoStr());
     setEditChofer(p.chofer || '');
-    setEditEstatusLog(p.estatus === 'REPROGRAMAR POR INCIDENCIA' ? 'PROGRAMADO' : p.estatus);
+    setEditEstatusLog(
+      p.estatus === 'REPROGRAMAR POR INCIDENCIA'
+        ? 'PROGRAMADO'
+        : (isPaq && !['EN PAQUETERÍA', 'PROGRAMADO', 'FINALIZADO'].includes(p.estatus) ? 'EN PAQUETERÍA' : p.estatus)
+    );
     setEditOrden(p.orden || '');
     setEditObsLog(p.obsLogistica || '');
+
+    const paqNom = (p.paqueteriaNombre || '').trim().toUpperCase();
+    if (paqNom) {
+      const enCatalogo = paqueterias.find(x => x.nombre.toUpperCase() === paqNom);
+      if (enCatalogo) {
+        setEditPaqueteria(enCatalogo.nombre);
+        setEditPaqueteriaOtra('');
+      } else {
+        setEditPaqueteria('__OTRA__');
+        setEditPaqueteriaOtra(paqNom);
+      }
+    } else {
+      setEditPaqueteria(paqueterias[0]?.nombre || '__OTRA__');
+      setEditPaqueteriaOtra('');
+    }
+    setEditPaqueteriaCosto(p.paqueteriaCosto !== undefined && p.paqueteriaCosto !== null && p.paqueteriaCosto > 0 ? String(p.paqueteriaCosto) : '');
+    setEditPaqueteriaGuia(p.paqueteriaGuia || '');
     setEntregasModalOpen(true);
+  };
+
+  const handleSwitchModalidad = (mod: 'CHOFER' | 'PAQUETERIA') => {
+    setEditModalidadEnvio(mod);
+    if (mod === 'PAQUETERIA') {
+      if (!editFechaEnvio) setEditFechaEnvio(getTodayMexicoStr());
+      if (!editPaqueteria) setEditPaqueteria(paqueterias[0]?.nombre || '__OTRA__');
+      if (!['EN PAQUETERÍA', 'PROGRAMADO', 'FINALIZADO'].includes(editEstatusLog)) {
+        setEditEstatusLog('EN PAQUETERÍA');
+      }
+    } else {
+      if (!['REVISADO', 'PROGRAMADO', 'REPROGRAMAR POR INCIDENCIA'].includes(editEstatusLog)) {
+        setEditEstatusLog('PROGRAMADO');
+      }
+    }
   };
 
   const handleEntregaChangeDriver = (chofer: string, fecha?: string) => {
@@ -128,8 +197,54 @@ export const Logistica: React.FC = () => {
     e.preventDefault();
     if (!selectedPedido) return;
 
+    if (editModalidadEnvio === 'PAQUETERIA') {
+      const paqNombre = editPaqueteria === '__OTRA__'
+        ? editPaqueteriaOtra.trim().toUpperCase()
+        : editPaqueteria.trim().toUpperCase();
+      if (!paqNombre) {
+        Swal.fire({ icon: 'warning', title: 'Falta paquetería', text: 'Seleccione o escriba el nombre de la paquetería.', background: '#0d1b2a', color: '#fff' });
+        return;
+      }
+      if (!editFechaEnvio) {
+        Swal.fire({ icon: 'warning', title: 'Falta fecha', text: 'Indique la fecha de envío por paquetería.', background: '#0d1b2a', color: '#fff' });
+        return;
+      }
+      const costoNum = editPaqueteriaCosto.trim() === '' ? NaN : Number(editPaqueteriaCosto);
+      if (isNaN(costoNum) || costoNum < 0) {
+        Swal.fire({ icon: 'warning', title: 'Costo inválido', text: 'Ingrese el costo del envío en MXN (puede ser 0 si no aplica).', background: '#0d1b2a', color: '#fff' });
+        return;
+      }
+
+      const estPaq = (['EN PAQUETERÍA', 'PROGRAMADO', 'FINALIZADO'].includes(editEstatusLog) ? editEstatusLog : 'EN PAQUETERÍA') as 'EN PAQUETERÍA' | 'PROGRAMADO' | 'FINALIZADO';
+      const resPaq = asignarPaqueteriaPedido({
+        ticket: selectedPedido.ticket,
+        paqueteriaNombre: paqNombre,
+        paqueteriaCosto: costoNum,
+        paqueteriaGuia: editPaqueteriaGuia,
+        fechaEnvio: editFechaEnvio,
+        estatus: estPaq,
+        obs: editObsLog
+      });
+
+      if (resPaq.ok) {
+        setEntregasModalOpen(false);
+        Swal.fire({
+          icon: 'success',
+          title: 'Paquetería Asignada',
+          text: `${paqNombre} · $${costoNum.toLocaleString('es-MX', { minimumFractionDigits: 2 })} MXN`,
+          timer: 1800,
+          showConfirmButton: false,
+          background: '#0d1b2a',
+          color: '#f8fafc'
+        });
+      } else {
+        Swal.fire({ icon: 'error', title: 'Error', text: resPaq.msg || 'No se pudo asignar la paquetería.', background: '#0d1b2a', color: '#fff' });
+      }
+      return;
+    }
+
     if (editEstatusLog !== 'REVISADO' && editEstatusLog !== 'REPROGRAMAR POR INCIDENCIA' && (!editChofer || !editFechaEnvio)) {
-      alert('Chofer y Fecha de Envío son obligatorios para programar la entrega');
+      Swal.fire({ icon: 'warning', title: 'Datos incompletos', text: 'Chofer y Fecha de Envío son obligatorios para programar la entrega.', background: '#0d1b2a', color: '#fff' });
       return;
     }
 
@@ -155,7 +270,108 @@ export const Logistica: React.FC = () => {
         color: '#f8fafc'
       });
     } else {
-      alert(res.msg || 'No se pudo programar el envío');
+      Swal.fire({ icon: 'error', title: 'Error', text: res.msg || 'No se pudo programar el envío', background: '#0d1b2a', color: '#fff' });
+    }
+  };
+
+  const handleFinalizarOficina = (p: Pedido) => {
+    const esPaq = p.tipoEnvio === 'PAQUETERIA' || p.estatus === 'EN PAQUETERÍA' || Boolean(p.paqueteriaNombre);
+    Swal.fire({
+      title: `Finalizar Pedido #${p.ticket}`,
+      html: `
+        <div class="text-left space-y-3 text-xs">
+          <p class="text-slate-300">
+            Cliente: <strong class="text-white">${p.cliente}</strong>
+            ${esPaq && p.paqueteriaNombre ? `<br/>Paquetería: <strong class="text-sky-300">${p.paqueteriaNombre}</strong>` : p.chofer ? `<br/>Chofer: <strong class="text-teal-300">${p.chofer}</strong>` : ''}
+          </p>
+          <div>
+            <label class="block text-[10px] font-bold uppercase tracking-wider text-slate-400 mb-1">¿Quién recibió? (Opcional)</label>
+            <input id="swal-rec" class="w-full bg-slate-900 border border-slate-700 rounded-lg p-2.5 text-slate-100 text-xs uppercase" placeholder="Ej: Cliente confirmó recepción" value="${(p.receptor || '').replace(/"/g, '&quot;')}" />
+          </div>
+          <div>
+            <label class="block text-[10px] font-bold uppercase tracking-wider text-slate-400 mb-1">Nota de cierre en oficina (Opcional)</label>
+            <textarea id="swal-nota" rows="2" class="w-full bg-slate-900 border border-slate-700 rounded-lg p-2.5 text-slate-100 text-xs" placeholder="Ej: Confirmado por teléfono / guía entregada..."></textarea>
+          </div>
+        </div>
+      `,
+      showCancelButton: true,
+      confirmButtonText: 'Confirmar Finalizado',
+      cancelButtonText: 'Cancelar',
+      confirmButtonColor: '#059669',
+      cancelButtonColor: '#475569',
+      background: '#0d1b2a',
+      color: '#fff',
+      preConfirm: () => {
+        const rec = (document.getElementById('swal-rec') as HTMLInputElement)?.value || '';
+        const nota = (document.getElementById('swal-nota') as HTMLTextAreaElement)?.value || '';
+        return { rec, nota };
+      }
+    }).then((result) => {
+      if (result.isConfirmed && result.value) {
+        const res = finalizarPedidoOficina({
+          ticket: p.ticket,
+          receptor: result.value.rec,
+          comentario: result.value.nota,
+          origen: 'LOGISTICA'
+        });
+        if (res.ok) {
+          Swal.fire({
+            icon: 'success',
+            title: 'Pedido Finalizado',
+            text: `Ticket #${p.ticket} marcado como FINALIZADO desde Logística.`,
+            timer: 1600,
+            showConfirmButton: false,
+            background: '#0d1b2a',
+            color: '#fff'
+          });
+        } else {
+          Swal.fire({ icon: 'error', title: 'Error', text: res.msg || 'No se pudo finalizar.', background: '#0d1b2a', color: '#fff' });
+        }
+      }
+    });
+  };
+
+  const handleOpenReportarError = (p: Pedido) => {
+    setErrorPedido(p);
+    setErrorMotivo(p.errorCapturaMotivo || 'Dirección incorrecta o incompleta');
+    setErrorDetalle(p.errorCapturaDetalle || '');
+    setErrorModalOpen(true);
+  };
+
+  const handleSaveReportarError = (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!errorPedido) return;
+    if (!errorDetalle.trim()) {
+      Swal.fire({
+        icon: 'warning',
+        title: 'Falta aclaración',
+        text: 'Escribe qué dato está mal (ej. falta calle, teléfono incorrecto, etc.) para que Tienda sepa qué corregir.',
+        background: '#0d1b2a',
+        color: '#fff'
+      });
+      return;
+    }
+
+    const res = reportarErrorCapturaPedido({
+      ticket: errorPedido.ticket,
+      motivo: errorMotivo,
+      detalle: errorDetalle,
+      origen: 'LOGISTICA'
+    });
+
+    if (res.ok) {
+      setErrorModalOpen(false);
+      Swal.fire({
+        icon: 'success',
+        title: 'Incidencia enviada a Tienda',
+        text: `Ticket #${errorPedido.ticket} marcado como CORREGIR DATOS para ${errorPedido.tienda}.`,
+        timer: 2000,
+        showConfirmButton: false,
+        background: '#0d1b2a',
+        color: '#fff'
+      });
+    } else {
+      Swal.fire({ icon: 'error', title: 'Error', text: res.msg || 'No se pudo registrar el reporte.', background: '#0d1b2a', color: '#fff' });
     }
   };
 
@@ -229,8 +445,19 @@ export const Logistica: React.FC = () => {
   const handleProvLogChange = (val: string) => {
     setNewProveedor(val);
     if (val.length > 1) {
-      const match = proveedores.filter(p => p.nombre.toUpperCase().includes(val.toUpperCase()));
-      setSugProvs(match);
+      const q = val.toUpperCase();
+      const matchProvs = proveedores
+        .filter(p => p.nombre.toUpperCase().includes(q))
+        .map(p => ({ ...p, _tipoSug: 'PROVEEDOR' }));
+      const matchPaqs = paqueterias
+        .filter(pq => pq.nombre.toUpperCase().includes(q))
+        .map(pq => ({
+          nombre: pq.nombre,
+          direccion: pq.direccion || '',
+          referencia: pq.telefono ? `TEL: ${pq.telefono}` : '',
+          _tipoSug: 'PAQUETERÍA'
+        }));
+      setSugProvs([...matchProvs, ...matchPaqs]);
     } else {
       setSugProvs([]);
     }
@@ -238,8 +465,8 @@ export const Logistica: React.FC = () => {
 
   const selectProvLogSug = (p: any) => {
     setNewProveedor(p.nombre);
-    setNewDireccion(p.direccion);
-    setNewReferencias(p.referencia);
+    setNewDireccion(p.direccion || '');
+    setNewReferencias(p.referencia || '');
     setSugProvs([]);
   };
 
@@ -293,6 +520,18 @@ export const Logistica: React.FC = () => {
         direccion: catalogsNewAddress,
         referencia: catalogsNewRefOrSiglas
       });
+    } else if (activeCatalog === 'PAQUETERIAS') {
+      guardarPaqueteria({
+        nombre: catalogsNewName,
+        direccion: catalogsNewAddress,
+        telefono: catalogsNewRefOrSiglas
+      }).then(res => {
+        if (res.success) {
+          Swal.fire({ icon: 'success', title: 'Paquetería Agregada', background: '#0d1b2a', color: '#fff', timer: 1400, showConfirmButton: false });
+        } else {
+          Swal.fire({ icon: 'error', title: 'Error', text: res.error || 'No se pudo guardar.', background: '#0d1b2a', color: '#fff' });
+        }
+      });
     } else if (activeCatalog === 'TIENDAS') {
       if (!catalogsNewAddress.trim() || !catalogsNewRefOrSiglas.trim()) return;
       agregarTienda({
@@ -334,7 +573,7 @@ export const Logistica: React.FC = () => {
     setEditingItemIdx(idx);
     setCatalogsNewName(item.nombre || item.id || item || '');
     setCatalogsNewAddress(item.direccion || '');
-    setCatalogsNewRefOrSiglas(item.referencia || item.siglas || '');
+    setCatalogsNewRefOrSiglas(item.referencia || item.telefono || item.siglas || '');
     setCatalogsNewPlaca(item.placa || '');
     setCatalogsNewRendimiento(item.rendimiento !== undefined ? String(item.rendimiento) : '10.0');
     setCatalogsNewPrecioCombustible(item.combustiblePrecio !== undefined ? String(item.combustiblePrecio) : '24.50');
@@ -352,6 +591,25 @@ export const Logistica: React.FC = () => {
         direccion: catalogsNewAddress,
         referencia: catalogsNewRefOrSiglas
       });
+    } else if (activeCatalog === 'PAQUETERIAS') {
+      const target = paqueterias[idx];
+      if (target) {
+        guardarPaqueteria(
+          {
+            id: target.id,
+            nombre: catalogsNewName,
+            direccion: catalogsNewAddress,
+            telefono: catalogsNewRefOrSiglas
+          },
+          target.id
+        ).then(res => {
+          if (res.success) {
+            Swal.fire({ icon: 'success', title: 'Paquetería Actualizada', background: '#0d1b2a', color: '#fff', timer: 1400, showConfirmButton: false });
+          } else {
+            Swal.fire({ icon: 'error', title: 'Error', text: res.error || 'No se pudo actualizar.', background: '#0d1b2a', color: '#fff' });
+          }
+        });
+      }
     } else if (activeCatalog === 'TIENDAS') {
       editarTienda(fila, {
         nombre: catalogsNewName,
@@ -396,23 +654,43 @@ export const Logistica: React.FC = () => {
   };
 
   const handleCatalogDelete = (idx: number) => {
-    const confirm = window.confirm('¿Está seguro de eliminar este registro del catálogo de forma permanente?');
-    if (!confirm) return;
-
-    const fila = idx + 2;
-    if (activeCatalog === 'CHOFERES') {
-      eliminarChofer(fila);
-    } else if (activeCatalog === 'PROVEEDORES') {
-      eliminarProveedor(fila);
-    } else if (activeCatalog === 'TIENDAS') {
-      eliminarTienda(fila);
-    } else if (activeCatalog === 'UNIDADES') {
-      const nuevas = unidades.filter((_, i) => i !== idx);
-      const res = reemplazarTablaDirecta('DB_UNIDADES', nuevas);
-      if (res.success) {
-        Swal.fire({ icon: 'success', title: 'Unidad Eliminada', background: '#0d1b2a', color: '#fff', timer: 1500 });
+    Swal.fire({
+      title: '¿Eliminar registro?',
+      text: 'Se eliminará permanentemente este elemento del catálogo.',
+      icon: 'warning',
+      showCancelButton: true,
+      confirmButtonColor: '#e11d48',
+      cancelButtonColor: '#475569',
+      confirmButtonText: 'Sí, eliminar',
+      cancelButtonText: 'Cancelar',
+      background: '#0d1b2a',
+      color: '#fff'
+    }).then((result) => {
+      if (!result.isConfirmed) return;
+      const fila = idx + 2;
+      if (activeCatalog === 'CHOFERES') {
+        eliminarChofer(fila);
+      } else if (activeCatalog === 'PROVEEDORES') {
+        eliminarProveedor(fila);
+      } else if (activeCatalog === 'PAQUETERIAS') {
+        const target = paqueterias[idx];
+        if (target) {
+          eliminarPaqueteria(target.id).then(res => {
+            if (res.success) {
+              Swal.fire({ icon: 'success', title: 'Paquetería Eliminada', background: '#0d1b2a', color: '#fff', timer: 1300, showConfirmButton: false });
+            }
+          });
+        }
+      } else if (activeCatalog === 'TIENDAS') {
+        eliminarTienda(fila);
+      } else if (activeCatalog === 'UNIDADES') {
+        const nuevas = unidades.filter((_, i) => i !== idx);
+        const res = reemplazarTablaDirecta('DB_UNIDADES', nuevas);
+        if (res.success) {
+          Swal.fire({ icon: 'success', title: 'Unidad Eliminada', background: '#0d1b2a', color: '#fff', timer: 1500 });
+        }
       }
-    }
+    });
   };
 
   return (
@@ -508,6 +786,12 @@ export const Logistica: React.FC = () => {
                   🏢 Proveedores
                 </button>
                 <button 
+                  onClick={() => { setActiveCatalog('PAQUETERIAS'); setShowSettings(false); }}
+                  className="w-full text-left px-4 py-2.5 text-xs text-slate-300 hover:bg-slate-800 flex items-center gap-2"
+                >
+                  📦 Paqueterías
+                </button>
+                <button 
                   onClick={() => { setActiveCatalog('TIENDAS'); setShowSettings(false); }}
                   className="w-full text-left px-4 py-2.5 text-xs text-slate-300 hover:bg-slate-800 flex items-center gap-2"
                 >
@@ -524,6 +808,55 @@ export const Logistica: React.FC = () => {
           </div>
         </div>
       </div>
+
+      {/* Quick notification banners for RECARGADO / CORREGIR DATOS in Entregas */}
+      {activeTab === 'ENTREGAS' && (recargadosCount > 0 || corregirDatosCount > 0) && (
+        <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
+          {recargadosCount > 0 && (
+            <button
+              type="button"
+              onClick={() => setFiltroRapidoEntregas(prev => prev === 'RECARGADO' ? 'TODOS' : 'RECARGADO')}
+              className={`p-3 rounded-xl border text-left transition flex items-center justify-between gap-3 cursor-pointer ${
+                filtroRapidoEntregas === 'RECARGADO'
+                  ? 'bg-cyan-950/60 border-cyan-400 text-cyan-100'
+                  : 'bg-cyan-950/25 border-cyan-800/70 hover:border-cyan-600 text-cyan-200'
+              }`}
+            >
+              <div className="flex items-center gap-2.5 text-xs font-bold">
+                <CheckCircle2 size={16} className="text-cyan-400 shrink-0" />
+                <span>
+                  {recargadosCount} {recargadosCount === 1 ? 'pedido corregido por Tienda' : 'pedidos corregidos por Tienda'} (RECARGADO) listo{recargadosCount === 1 ? '' : 's'} para asignar
+                </span>
+              </div>
+              <span className="text-[10px] font-black uppercase tracking-wider bg-cyan-900/70 border border-cyan-600 px-2.5 py-1 rounded-full shrink-0 whitespace-nowrap">
+                {filtroRapidoEntregas === 'RECARGADO' ? 'Ver todos' : 'Filtrar'}
+              </span>
+            </button>
+          )}
+
+          {corregirDatosCount > 0 && (
+            <button
+              type="button"
+              onClick={() => setFiltroRapidoEntregas(prev => prev === 'CORREGIR DATOS' ? 'TODOS' : 'CORREGIR DATOS')}
+              className={`p-3 rounded-xl border text-left transition flex items-center justify-between gap-3 cursor-pointer ${
+                filtroRapidoEntregas === 'CORREGIR DATOS'
+                  ? 'bg-rose-950/60 border-rose-400 text-rose-100'
+                  : 'bg-rose-950/25 border-rose-900/70 hover:border-rose-700 text-rose-200'
+              }`}
+            >
+              <div className="flex items-center gap-2.5 text-xs font-bold">
+                <AlertTriangle size={16} className="text-rose-400 shrink-0" />
+                <span>
+                  {corregirDatosCount} {corregirDatosCount === 1 ? 'pedido devuelto a Tienda' : 'pedidos devueltos a Tienda'} en espera de corrección
+                </span>
+              </div>
+              <span className="text-[10px] font-black uppercase tracking-wider bg-rose-900/60 border border-rose-700 px-2.5 py-1 rounded-full shrink-0 whitespace-nowrap">
+                {filtroRapidoEntregas === 'CORREGIR DATOS' ? 'Ver todos' : 'Filtrar'}
+              </span>
+            </button>
+          )}
+        </div>
+      )}
 
       {/* FILTER SEARCH INPUT (Only for Entregas & Recolecciones) */}
       {activeTab !== 'GASOLINA' && (
@@ -554,7 +887,13 @@ export const Logistica: React.FC = () => {
               const mapsUrl = `https://www.google.com/maps/search/?api=1&query=${encodeURIComponent(matchesMaps)}`;
 
               return (
-                <div key={p.ticket} className="bg-slate-900/40 border border-slate-880/60 rounded-xl p-5 flex flex-col justify-between hover:border-slate-700/80 transition shadow">
+                <div key={p.ticket} className={`bg-slate-900/40 rounded-xl p-5 flex flex-col justify-between transition shadow border ${
+                  p.estatus === 'RECARGADO'
+                    ? 'border-cyan-600/80 hover:border-cyan-500'
+                    : p.estatus === 'CORREGIR DATOS'
+                    ? 'border-rose-700/80 hover:border-rose-600'
+                    : 'border-slate-880/60 hover:border-slate-700/80'
+                }`}>
                   <div className="space-y-4">
                     <div className="flex justify-between items-center gap-2">
                       <div>
@@ -565,11 +904,14 @@ export const Logistica: React.FC = () => {
                       </div>
                       
                       {/* Active Logistics status indicator badge */}
-                      <span className={`text-[9px] uppercase tracking-wider font-extrabold px-2.5 py-0.5 rounded-full ${
+                      <span className={`text-[9px] uppercase tracking-wider font-extrabold px-2.5 py-0.5 rounded-full whitespace-nowrap shrink-0 ${
+                        p.estatus === 'RECARGADO' ? 'bg-cyan-950 text-cyan-300 border border-cyan-600' :
+                        p.estatus === 'CORREGIR DATOS' ? 'bg-rose-950 text-rose-300 border border-rose-700' :
                         p.estatus === 'CARGADO' ? 'bg-indigo-950 text-indigo-400 border border-indigo-900/60' :
                         p.estatus === 'REVISADO' ? 'bg-slate-850 text-slate-400 border border-slate-750' :
                         p.estatus === 'PROGRAMADO' ? 'bg-amber-950 text-amber-500 border border-amber-900/60' :
                         p.estatus === 'EN RUTA' ? 'bg-teal-950 text-teal-400 border border-teal-900' :
+                        p.estatus === 'EN PAQUETERÍA' ? 'bg-sky-950 text-sky-300 border border-sky-800/80' :
                         p.estatus === 'FINALIZADO' ? 'bg-emerald-950 text-emerald-400 border border-emerald-900' :
                         p.estatus === 'REPROGRAMAR POR INCIDENCIA' ? 'bg-rose-950 text-rose-400 border border-rose-800' :
                         'bg-slate-800 text-slate-400 border border-slate-700'
@@ -585,6 +927,12 @@ export const Logistica: React.FC = () => {
                       </div>
 
                       <h4 className="font-bold text-slate-100 text-base mt-2">{p.cliente}</h4>
+                      {p.tel && (
+                        <p className="text-[11px] text-slate-300 mt-0.5 font-mono flex items-center gap-1">
+                          <Phone size={10} className="text-teal-400 shrink-0" />
+                          <span>{p.tel}</span>
+                        </p>
+                      )}
                       <p className="text-xs text-slate-400 mt-1 lines-clamp flex items-start gap-1">
                         <MapPin size={11} className="text-rose-450 shrink-0 mt-0.5" />
                         <span>{p.dir}</span>
@@ -607,26 +955,81 @@ export const Logistica: React.FC = () => {
                       </div>
                     </div>
 
-                    {/* Logistics planning sequence indicators */}
-                    <div className="bg-slate-900/50 p-3 rounded-lg border border-slate-800/40 grid grid-cols-3 gap-2 text-center">
-                      <div>
-                        <span className="block text-[9px] font-bold text-slate-500 uppercase">Chofer</span>
-                        <span className="text-[11px] font-semibold text-slate-200 mt-0.5 block truncate">{p.chofer || '—'}</span>
+                    {/* Logistics planning sequence indicators: Paquetería Externa vs Chofer Propio */}
+                    {(p.tipoEnvio === 'PAQUETERIA' || p.estatus === 'EN PAQUETERÍA' || p.paqueteriaNombre) ? (
+                      <div className="bg-sky-950/20 p-3 rounded-lg border border-sky-900/40 space-y-2">
+                        <div className="grid grid-cols-3 gap-2 text-center">
+                          <div>
+                            <span className="block text-[9px] font-bold text-sky-400/80 uppercase">Paquetería</span>
+                            <span className="text-[11px] font-bold text-sky-200 mt-0.5 block truncate">{p.paqueteriaNombre || '—'}</span>
+                          </div>
+                          <div>
+                            <span className="block text-[9px] font-bold text-sky-400/80 uppercase">Costo Envío</span>
+                            <span className="text-[11px] font-bold text-emerald-400 mt-0.5 block tabular-nums font-mono">
+                              ${Number(p.paqueteriaCosto || 0).toLocaleString('es-MX', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}
+                            </span>
+                          </div>
+                          <div>
+                            <span className="block text-[9px] font-bold text-sky-400/80 uppercase">Fecha</span>
+                            <span className="text-[11px] font-semibold text-slate-200 mt-0.5 block truncate">{p.dateenv ? formatedDisplayDate(p.dateenv) : '—'}</span>
+                          </div>
+                        </div>
+                        {p.paqueteriaGuia && (
+                          <div className="text-[10px] font-mono text-sky-300/90 border-t border-sky-900/30 pt-1.5 flex items-center justify-between gap-2">
+                            <span className="text-slate-400 uppercase font-sans font-bold text-[9px]">Guía / Rastreo:</span>
+                            <span className="truncate font-semibold">{p.paqueteriaGuia}</span>
+                          </div>
+                        )}
                       </div>
-                      <div>
-                        <span className="block text-[9px] font-bold text-slate-500 uppercase">Fecha</span>
-                        <span className="text-[11px] font-semibold text-slate-200 mt-0.5 block truncate">{p.dateenv ? formatedDisplayDate(p.dateenv) : '—'}</span>
+                    ) : (
+                      <div className="bg-slate-900/50 p-3 rounded-lg border border-slate-800/40 grid grid-cols-3 gap-2 text-center">
+                        <div>
+                          <span className="block text-[9px] font-bold text-slate-500 uppercase">Chofer</span>
+                          <span className="text-[11px] font-semibold text-slate-200 mt-0.5 block truncate">{p.chofer || '—'}</span>
+                        </div>
+                        <div>
+                          <span className="block text-[9px] font-bold text-slate-500 uppercase">Fecha</span>
+                          <span className="text-[11px] font-semibold text-slate-200 mt-0.5 block truncate">{p.dateenv ? formatedDisplayDate(p.dateenv) : '—'}</span>
+                        </div>
+                        <div>
+                          <span className="block text-[9px] font-bold text-slate-500 uppercase">Orden</span>
+                          <span className="text-[11px] font-bold text-amber-500 mt-0.5 block">{p.orden ? `#${p.orden}` : '—'}</span>
+                        </div>
                       </div>
-                      <div>
-                        <span className="block text-[9px] font-bold text-slate-500 uppercase">Orden</span>
-                        <span className="text-[11px] font-bold text-amber-500 mt-0.5 block">{p.orden ? `#${p.orden}` : '—'}</span>
-                      </div>
-                    </div>
+                    )}
 
                     {p.obsLogistica && (
                       <p className="text-[11px] italic text-slate-400 bg-slate-950/20 p-2 border-l-2 border-slate-705 whitespace-pre-wrap break-words">
                         💡 {p.obsLogistica}
                       </p>
+                    )}
+
+                    {(p.estatus === 'CORREGIR DATOS' || p.estatus === 'RECARGADO') && p.errorCapturaMotivo && (
+                      <div className={`rounded-lg p-2.5 text-[11px] space-y-1 border ${
+                        p.estatus === 'RECARGADO'
+                          ? 'bg-cyan-950/30 border-cyan-700/70'
+                          : 'bg-rose-950/35 border-rose-800/80'
+                      }`}>
+                        <div className={`flex items-center justify-between gap-2 ${
+                          p.estatus === 'RECARGADO' ? 'text-cyan-300' : 'text-rose-300'
+                        }`}>
+                          <span className="font-extrabold uppercase tracking-wider text-[9px] flex items-center gap-1">
+                            {p.estatus === 'RECARGADO' ? <CheckCircle2 size={11} /> : <AlertTriangle size={11} />}
+                            {p.estatus === 'RECARGADO' ? 'Datos Corregidos por Tienda' : 'En espera de corrección (Tienda)'}
+                          </span>
+                          {(p.estatus === 'RECARGADO' ? p.errorCapturaCorregidoFecha : p.errorCapturaFecha) && (
+                            <span className="font-mono text-[9px] opacity-80">
+                              {formatedDisplayDateTime((p.estatus === 'RECARGADO' ? p.errorCapturaCorregidoFecha : p.errorCapturaFecha) || '')}
+                            </span>
+                          )}
+                        </div>
+                        <p className="font-bold text-slate-100">{p.errorCapturaMotivo}</p>
+                        {p.errorCapturaDetalle && (
+                          <p className="text-slate-200/90 bg-slate-950/60 p-1.5 rounded italic whitespace-pre-wrap break-words">
+                            {p.errorCapturaDetalle}
+                          </p>
+                        )}
+                      </div>
                     )}
 
                     {p.incidenciaMotivo && (
@@ -667,22 +1070,52 @@ export const Logistica: React.FC = () => {
                         )}
                         {p.comentarioChofer && (
                           <div className="pt-1.5 border-t border-emerald-900/20 mt-1 text-teal-300">
-                            <span className="font-bold uppercase tracking-wider text-[8px] text-slate-400 block mb-0.5">Comentarios Chofer:</span>
+                            <span className="font-bold uppercase tracking-wider text-[8px] text-slate-400 block mb-0.5">Comentarios Cierre:</span>
                             <span className="italic leading-relaxed block bg-slate-900/40 p-1.5 rounded">{p.comentarioChofer}</span>
                           </div>
                         )}
                       </div>
                     )}
+
+                    {(p.satisfaccion || p.comentarioCliente || p.firmaCliente) && (
+                      <SatisfaccionEntregaCard pedido={p} compact />
+                    )}
                   </div>
 
-                  <div className="flex justify-between items-center gap-2 pt-4 border-t border-slate-800 mt-4">
-                    <button 
-                      onClick={() => handleOpenEntrega(p)}
-                      className="bg-slate-800 hover:bg-slate-755 hover:text-white border border-slate-700 text-slate-200 font-bold px-4 py-2 rounded-lg text-xs flex items-center gap-1 cursor-pointer transition shadow"
-                    >
-                      <Settings size={12} />
-                      Asignar Chofer
-                    </button>
+                  <div className="flex justify-between items-center gap-1.5 pt-4 border-t border-slate-800 mt-4">
+                    <div className="flex items-center gap-1.5 flex-wrap">
+                      <button 
+                        onClick={() => handleOpenEntrega(p)}
+                        className="bg-slate-800 hover:bg-slate-755 hover:text-white border border-slate-700 text-slate-200 font-bold px-3 py-2 rounded-lg text-xs flex items-center gap-1 cursor-pointer transition shadow whitespace-nowrap"
+                      >
+                        {p.tipoEnvio === 'PAQUETERIA' || p.paqueteriaNombre ? <Package size={12} className="text-sky-400" /> : <Settings size={12} />}
+                        {p.tipoEnvio === 'PAQUETERIA' || p.paqueteriaNombre ? 'Paquetería' : 'Asignar Envío'}
+                      </button>
+
+                      {p.estatus !== 'FINALIZADO' && (
+                        <button
+                          type="button"
+                          onClick={() => handleOpenReportarError(p)}
+                          title="Reportar error de dirección, teléfono o datos a la Tienda"
+                          className="bg-rose-950/60 hover:bg-rose-800 border border-rose-800/80 text-rose-300 hover:text-white font-bold px-2.5 py-2 rounded-lg text-xs flex items-center gap-1 cursor-pointer transition whitespace-nowrap"
+                        >
+                          <AlertTriangle size={12} />
+                          Incidencia
+                        </button>
+                      )}
+
+                      {p.estatus !== 'FINALIZADO' && (
+                        <button
+                          type="button"
+                          onClick={() => handleFinalizarOficina(p)}
+                          title="Marcar Pedido como Finalizado desde Oficina"
+                          className="bg-emerald-950/70 hover:bg-emerald-700 border border-emerald-800/80 text-emerald-300 hover:text-white font-bold px-2.5 py-2 rounded-lg text-xs flex items-center gap-1 cursor-pointer transition whitespace-nowrap"
+                        >
+                          <CheckCircle2 size={12} />
+                          Finalizar
+                        </button>
+                      )}
+                    </div>
 
                     <div className="flex gap-1 shrink-0">
                       {p.chofer && (
@@ -1029,71 +1462,193 @@ export const Logistica: React.FC = () => {
                 </div>
               )}
 
-              <div className="grid grid-cols-2 gap-4">
-                <div>
-                  <label className="block text-xs font-bold text-slate-400 uppercase tracking-wide mb-1.5 font-bold">Fecha Envío</label>
-                  <input 
-                    type="date" 
-                    value={editFechaEnvio}
-                    onChange={(e) => handleEntregaChangeDriver(editChofer, e.target.value)}
-                    required
-                    onClick={(e) => { try { (e.currentTarget as any).showPicker?.(); } catch (err) {} }}
-                    onFocus={(e) => { try { (e.currentTarget as any).showPicker?.(); } catch (err) {} }}
-                    className="w-full bg-slate-900 border border-slate-700 text-slate-100 rounded-lg text-xs p-2.5 focus:outline-none cursor-pointer"
-                  />
-                </div>
-
-                <div>
-                  <label className="block text-xs font-bold text-slate-400 uppercase tracking-wide mb-1.5">Chofer</label>
-                  <select 
-                    value={editChofer}
-                    onChange={(e) => handleEntregaChangeDriver(e.target.value)}
-                    required
-                    className="w-full bg-slate-900 border border-slate-700 text-slate-100 rounded-lg text-xs p-2.5 focus:outline-none"
+              {/* Modalidad de Envío Segmented Control */}
+              <div>
+                <label className="block text-[10px] font-bold text-slate-400 uppercase tracking-widest mb-1.5">Modalidad de Envío</label>
+                <div className="grid grid-cols-2 bg-slate-950 p-1 rounded-xl border border-slate-800 gap-1">
+                  <button
+                    type="button"
+                    onClick={() => handleSwitchModalidad('CHOFER')}
+                    className={`py-2 px-3 rounded-lg text-xs font-bold uppercase tracking-wider transition flex items-center justify-center gap-1.5 cursor-pointer ${
+                      editModalidadEnvio === 'CHOFER'
+                        ? 'bg-teal-600 text-white shadow'
+                        : 'text-slate-400 hover:text-slate-200'
+                    }`}
                   >
-                    <option value="">Seleccione...</option>
-                    {choferes.map(ch => (
-                      <option key={ch.id} value={ch.nombre}>{ch.nombre}</option>
-                    ))}
-                  </select>
+                    <Truck size={13} />
+                    Flotilla Propia
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => handleSwitchModalidad('PAQUETERIA')}
+                    className={`py-2 px-3 rounded-lg text-xs font-bold uppercase tracking-wider transition flex items-center justify-center gap-1.5 cursor-pointer ${
+                      editModalidadEnvio === 'PAQUETERIA'
+                        ? 'bg-sky-600 text-white shadow'
+                        : 'text-slate-400 hover:text-slate-200'
+                    }`}
+                  >
+                    <Package size={13} />
+                    Paquetería Externa
+                  </button>
                 </div>
               </div>
 
-              <div className="grid grid-cols-2 gap-4">
-                <div>
-                  <label className="block text-xs font-bold text-slate-400 uppercase tracking-wide mb-1.5">Estatus</label>
-                  <select 
-                    value={editEstatusLog}
-                    onChange={(e) => setEditEstatusLog(e.target.value)}
-                    required
-                    className="w-full bg-slate-900 border border-slate-700 text-slate-100 rounded-lg text-xs p-2.5 focus:outline-none font-bold"
-                  >
-                    <option value="REVISADO">REVISADO</option>
-                    <option value="PROGRAMADO">PROGRAMADO</option>
-                    <option value="REPROGRAMAR POR INCIDENCIA">REPROGRAMAR POR INCIDENCIA</option>
-                  </select>
-                </div>
+              {editModalidadEnvio === 'PAQUETERIA' ? (
+                <>
+                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+                    <div>
+                      <label className="block text-xs font-bold text-slate-400 uppercase tracking-wide mb-1.5">Empresa de Paquetería</label>
+                      <select
+                        value={editPaqueteria}
+                        onChange={(e) => setEditPaqueteria(e.target.value)}
+                        required
+                        className="w-full bg-slate-900 border border-slate-700 text-slate-100 rounded-lg text-xs p-2.5 focus:outline-none font-bold"
+                      >
+                        <option value="">Seleccione...</option>
+                        {paqueterias.map(pq => (
+                          <option key={pq.id} value={pq.nombre}>{pq.nombre}</option>
+                        ))}
+                        <option value="__OTRA__">Otra empresa...</option>
+                      </select>
+                    </div>
 
-                <div>
-                  <label className="block text-xs font-bold text-slate-400 uppercase tracking-wide mb-1.5">Secuencia Ruta</label>
-                  <select 
-                    value={editOrden}
-                    onChange={(e) => setEditOrden(e.target.value === '' ? '' : Number(e.target.value))}
-                    className="w-full bg-slate-900 border border-slate-700 text-amber-400 rounded-lg text-xs p-2.5 focus:outline-none font-bold"
-                  >
-                    <option value="">Definir Orden...</option>
-                    {Array.from({ length: 15 }, (_, i) => i + 1).map(n => (
-                      <option key={n} value={n}>Parada #{n}</option>
-                    ))}
-                  </select>
-                  <p className="text-[10px] text-slate-500 mt-1">Se recalcula aut. al cambiar chofer/fecha</p>
-                </div>
-              </div>
+                    <div>
+                      <label className="block text-xs font-bold text-slate-400 uppercase tracking-wide mb-1.5">Costo del Envío ($ MXN)</label>
+                      <input
+                        type="number"
+                        step="0.01"
+                        min="0"
+                        placeholder="Ej: 450.00"
+                        value={editPaqueteriaCosto}
+                        onChange={(e) => setEditPaqueteriaCosto(e.target.value)}
+                        required
+                        className="w-full bg-slate-900 border border-slate-700 text-emerald-400 rounded-lg text-xs p-2.5 focus:outline-none font-mono font-bold tabular-nums"
+                      />
+                    </div>
+                  </div>
+
+                  {editPaqueteria === '__OTRA__' && (
+                    <div>
+                      <label className="block text-xs font-bold text-slate-400 uppercase tracking-wide mb-1.5">Nombre de la Paquetería</label>
+                      <input
+                        type="text"
+                        placeholder="Ej: ESTAFETA, CASTORES..."
+                        value={editPaqueteriaOtra}
+                        onChange={(e) => setEditPaqueteriaOtra(e.target.value)}
+                        required
+                        className="w-full bg-slate-900 border border-slate-700 text-slate-100 rounded-lg text-xs p-2.5 focus:outline-none uppercase font-bold"
+                      />
+                    </div>
+                  )}
+
+                  <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
+                    <div>
+                      <label className="block text-xs font-bold text-slate-400 uppercase tracking-wide mb-1.5">Fecha Envío</label>
+                      <input
+                        type="date"
+                        value={editFechaEnvio}
+                        onChange={(e) => setEditFechaEnvio(e.target.value)}
+                        required
+                        onClick={(e) => { try { (e.currentTarget as any).showPicker?.(); } catch (err) {} }}
+                        onFocus={(e) => { try { (e.currentTarget as any).showPicker?.(); } catch (err) {} }}
+                        className="w-full bg-slate-900 border border-slate-700 text-slate-100 rounded-lg text-xs p-2.5 focus:outline-none cursor-pointer"
+                      />
+                    </div>
+
+                    <div>
+                      <label className="block text-xs font-bold text-slate-400 uppercase tracking-wide mb-1.5">No. Guía / Rastreo</label>
+                      <input
+                        type="text"
+                        placeholder="Opcional..."
+                        value={editPaqueteriaGuia}
+                        onChange={(e) => setEditPaqueteriaGuia(e.target.value)}
+                        className="w-full bg-slate-900 border border-slate-700 text-sky-300 rounded-lg text-xs p-2.5 focus:outline-none font-mono uppercase"
+                      />
+                    </div>
+
+                    <div>
+                      <label className="block text-xs font-bold text-slate-400 uppercase tracking-wide mb-1.5">Estatus</label>
+                      <select
+                        value={['EN PAQUETERÍA', 'PROGRAMADO', 'FINALIZADO'].includes(editEstatusLog) ? editEstatusLog : 'EN PAQUETERÍA'}
+                        onChange={(e) => setEditEstatusLog(e.target.value)}
+                        className="w-full bg-slate-900 border border-slate-700 text-sky-300 rounded-lg text-xs p-2.5 focus:outline-none font-bold"
+                      >
+                        <option value="EN PAQUETERÍA">EN PAQUETERÍA</option>
+                        <option value="PROGRAMADO">PROGRAMADO</option>
+                        <option value="FINALIZADO">FINALIZADO</option>
+                      </select>
+                    </div>
+                  </div>
+                </>
+              ) : (
+                <>
+                  <div className="grid grid-cols-2 gap-4">
+                    <div>
+                      <label className="block text-xs font-bold text-slate-400 uppercase tracking-wide mb-1.5 font-bold">Fecha Envío</label>
+                      <input 
+                        type="date" 
+                        value={editFechaEnvio}
+                        onChange={(e) => handleEntregaChangeDriver(editChofer, e.target.value)}
+                        required
+                        onClick={(e) => { try { (e.currentTarget as any).showPicker?.(); } catch (err) {} }}
+                        onFocus={(e) => { try { (e.currentTarget as any).showPicker?.(); } catch (err) {} }}
+                        className="w-full bg-slate-900 border border-slate-700 text-slate-100 rounded-lg text-xs p-2.5 focus:outline-none cursor-pointer"
+                      />
+                    </div>
+
+                    <div>
+                      <label className="block text-xs font-bold text-slate-400 uppercase tracking-wide mb-1.5">Chofer</label>
+                      <select 
+                        value={editChofer}
+                        onChange={(e) => handleEntregaChangeDriver(e.target.value)}
+                        required={editEstatusLog !== 'REVISADO' && editEstatusLog !== 'REPROGRAMAR POR INCIDENCIA'}
+                        className="w-full bg-slate-900 border border-slate-700 text-slate-100 rounded-lg text-xs p-2.5 focus:outline-none"
+                      >
+                        <option value="">Seleccione...</option>
+                        {choferes.map(ch => (
+                          <option key={ch.id} value={ch.nombre}>{ch.nombre}</option>
+                        ))}
+                      </select>
+                    </div>
+                  </div>
+
+                  <div className="grid grid-cols-2 gap-4">
+                    <div>
+                      <label className="block text-xs font-bold text-slate-400 uppercase tracking-wide mb-1.5">Estatus</label>
+                      <select 
+                        value={editEstatusLog}
+                        onChange={(e) => setEditEstatusLog(e.target.value)}
+                        required
+                        className="w-full bg-slate-900 border border-slate-700 text-slate-100 rounded-lg text-xs p-2.5 focus:outline-none font-bold"
+                      >
+                        <option value="REVISADO">REVISADO</option>
+                        <option value="PROGRAMADO">PROGRAMADO</option>
+                        <option value="REPROGRAMAR POR INCIDENCIA">REPROGRAMAR POR INCIDENCIA</option>
+                      </select>
+                    </div>
+
+                    <div>
+                      <label className="block text-xs font-bold text-slate-400 uppercase tracking-wide mb-1.5">Secuencia Ruta</label>
+                      <select 
+                        value={editOrden}
+                        onChange={(e) => setEditOrden(e.target.value === '' ? '' : Number(e.target.value))}
+                        className="w-full bg-slate-900 border border-slate-700 text-amber-400 rounded-lg text-xs p-2.5 focus:outline-none font-bold"
+                      >
+                        <option value="">Definir Orden...</option>
+                        {Array.from({ length: 15 }, (_, i) => i + 1).map(n => (
+                          <option key={n} value={n}>Parada #{n}</option>
+                        ))}
+                      </select>
+                      <p className="text-[10px] text-slate-500 mt-1">Se recalcula aut. al cambiar chofer/fecha</p>
+                    </div>
+                  </div>
+                </>
+              )}
 
               <div>
                 <label className="block text-xs font-bold text-slate-400 uppercase tracking-wide mb-1.5">Observaciones de Logística</label>
                 <textarea 
-                  placeholder="Instrucciones al operador sobre maniobras, horarios de recepción..."
+                  placeholder={editModalidadEnvio === 'PAQUETERIA' ? 'Indicaciones sobre embalaje, recolección de paquetería o entrega en sucursal...' : 'Instrucciones al operador sobre maniobras, horarios de recepción...'}
                   value={editObsLog}
                   onChange={(e) => setEditObsLog(e.target.value)}
                   rows={2}
@@ -1104,9 +1659,9 @@ export const Logistica: React.FC = () => {
               <div className="pt-2 pb-1 shrink-0">
                 <button 
                   type="submit"
-                  className="w-full bg-teal-600 hover:bg-teal-500 text-white font-bold py-3 px-4 rounded-xl text-xs uppercase tracking-wide transition shadow-lg shadow-teal-950 cursor-pointer"
+                  className={`w-full ${editModalidadEnvio === 'PAQUETERIA' ? 'bg-sky-600 hover:bg-sky-500 shadow-sky-950' : 'bg-teal-600 hover:bg-teal-500 shadow-teal-950'} text-white font-bold py-3 px-4 rounded-xl text-xs uppercase tracking-wide transition shadow-lg cursor-pointer`}
                 >
-                  Confirmar Planificación 🚚
+                  {editModalidadEnvio === 'PAQUETERIA' ? 'Guardar Envío por Paquetería' : 'Confirmar Planificación 🚚'}
                 </button>
               </div>
             </form>
@@ -1253,10 +1808,17 @@ export const Logistica: React.FC = () => {
                       <div 
                         key={i} 
                         onClick={() => selectProvLogSug(pr)}
-                        className="p-2.5 hover:bg-slate-700/60 cursor-pointer text-xs transition"
+                        className="p-2.5 hover:bg-slate-700/60 cursor-pointer text-xs transition flex items-center justify-between gap-2"
                       >
-                        <p className="font-bold text-slate-100">{pr.nombre}</p>
-                        <p className="text-slate-400 text-[10px] truncate">{pr.direccion}</p>
+                        <div className="min-w-0">
+                          <p className="font-bold text-slate-100 truncate">{pr.nombre}</p>
+                          <p className="text-slate-400 text-[10px] truncate">{pr.direccion || 'Sin dirección registrada'}</p>
+                        </div>
+                        {pr._tipoSug === 'PAQUETERÍA' && (
+                          <span className="text-[9px] font-bold uppercase px-1.5 py-0.5 rounded bg-sky-950 text-sky-300 border border-sky-800 shrink-0">
+                            Paquetería
+                          </span>
+                        )}
                       </div>
                     ))}
                   </div>
@@ -1401,7 +1963,17 @@ export const Logistica: React.FC = () => {
               <div className={`grid grid-cols-1 ${activeCatalog === 'UNIDADES' ? 'md:grid-cols-4' : 'md:grid-cols-3'} gap-3`}>
                 <input 
                   type="text" 
-                  placeholder={activeCatalog === 'CHOFERES' ? 'Nombre del Chofer' : activeCatalog === 'UNIDADES' ? 'ID/Nombre de Unidad (Ej: Camioneta 5)' : activeCatalog === 'PROVEEDORES' ? 'Nombre del Proveedor' : 'Nombre de la Tienda'}
+                  placeholder={
+                    activeCatalog === 'CHOFERES'
+                      ? 'Nombre del Chofer'
+                      : activeCatalog === 'UNIDADES'
+                        ? 'ID/Nombre de Unidad (Ej: Unidad 1)'
+                        : activeCatalog === 'PROVEEDORES'
+                          ? 'Nombre del Proveedor'
+                          : activeCatalog === 'PAQUETERIAS'
+                            ? 'Nombre Paquetería (Ej: DHL, TRES GUERRAS)'
+                            : 'Nombre de la Tienda'
+                  }
                   value={catalogsNewName}
                   onChange={(e) => setCatalogsNewName(e.target.value)}
                   className="bg-slate-900 border border-slate-800 rounded-lg text-xs p-2.5 text-slate-100 focus:outline-none"
@@ -1438,7 +2010,7 @@ export const Logistica: React.FC = () => {
                     {activeCatalog !== 'CHOFERES' && (
                       <input 
                         type="text" 
-                        placeholder="Dirección Física Completa"
+                        placeholder={activeCatalog === 'PAQUETERIAS' ? 'Dirección de Sucursal / Bodega' : 'Dirección Física Completa'}
                         value={catalogsNewAddress}
                         onChange={(e) => setCatalogsNewAddress(e.target.value)}
                         className="bg-slate-900 border border-slate-800 rounded-lg text-xs p-2.5 text-slate-100 focus:outline-none"
@@ -1448,7 +2020,13 @@ export const Logistica: React.FC = () => {
                     {activeCatalog !== 'CHOFERES' && (
                       <input 
                         type="text" 
-                        placeholder={activeCatalog === 'PROVEEDORES' ? 'Referencias de ubicación' : 'Siglas (Ej: TIV)'}
+                        placeholder={
+                          activeCatalog === 'PROVEEDORES'
+                            ? 'Referencias de ubicación'
+                            : activeCatalog === 'PAQUETERIAS'
+                              ? 'Teléfono / WhatsApp de Contacto'
+                              : 'Siglas (Ej: TIV)'
+                        }
                         value={catalogsNewRefOrSiglas}
                         onChange={(e) => setCatalogsNewRefOrSiglas(e.target.value)}
                         className="bg-slate-900 border border-slate-800 rounded-lg text-xs p-2.5 text-slate-100 focus:outline-none"
@@ -1514,6 +2092,12 @@ export const Logistica: React.FC = () => {
                         <th className="py-2.5 px-3">Dirección Completa</th>
                         <th className="py-2.5 px-3">Referencias</th>
                       </>
+                    ) : activeCatalog === 'PAQUETERIAS' ? (
+                      <>
+                        <th className="py-2.5 px-3">Paquetería</th>
+                        <th className="py-2.5 px-3">Dirección</th>
+                        <th className="py-2.5 px-3">Teléfono</th>
+                      </>
                     ) : (
                       <>
                         <th className="py-2.5 px-3">Tienda</th>
@@ -1567,6 +2151,23 @@ export const Logistica: React.FC = () => {
                         </td>
                       </tr>
                     ))
+                  ) : activeCatalog === 'PAQUETERIAS' ? (
+                    paqueterias.map((pq, i) => (
+                      <tr key={pq.id} className="hover:bg-slate-850/20">
+                        <td className="py-3 px-3 font-semibold text-slate-100 flex items-center gap-1.5">
+                          <Package size={14} className="text-sky-400 shrink-0" />
+                          {pq.nombre}
+                        </td>
+                        <td className="py-3 px-3 max-w-xs truncate text-slate-300">{pq.direccion || <span className="text-slate-600 italic">Sin dirección</span>}</td>
+                        <td className="py-3 px-3 font-mono text-sky-300">{pq.telefono || <span className="text-slate-600 font-sans italic">—</span>}</td>
+                        <td className="py-3 px-3 text-center">
+                          <div className="flex items-center justify-center gap-1.5">
+                            <button onClick={() => handleCatalogEditClick(i, pq)} className="text-teal-400 hover:bg-teal-950/40 p-1.5 rounded" title="Editar"><Edit2 size={13} /></button>
+                            <button onClick={() => handleCatalogDelete(i)} className="text-rose-400 hover:bg-rose-950/45 p-1.5 rounded" title="Eliminar"><Trash2 size={13} /></button>
+                          </div>
+                        </td>
+                      </tr>
+                    ))
                   ) : (
                     tiendas.map((t, i) => (
                       <tr key={t.nombre} className="hover:bg-slate-850/20">
@@ -1585,6 +2186,97 @@ export const Logistica: React.FC = () => {
                 </tbody>
               </table>
             </div>
+          </div>
+        </div>
+      )}
+
+      {/* MODAL: REPORTAR ERROR DE CAPTURA A TIENDA */}
+      {errorModalOpen && errorPedido && (
+        <div
+          onClick={(e) => { if (e.target === e.currentTarget) setErrorModalOpen(false); }}
+          className="fixed inset-0 z-50 flex justify-center items-start bg-black/70 backdrop-blur-sm p-4 overflow-y-auto cursor-pointer"
+        >
+          <div className="bg-slate-900 border border-rose-800/70 rounded-2xl w-full max-w-lg shadow-2xl my-8 cursor-default overflow-hidden flex flex-col">
+            <div className="flex justify-between items-center p-5 border-b border-slate-800 shrink-0 bg-rose-950/25">
+              <div>
+                <h2 className="text-rose-200 font-bold text-sm tracking-wider uppercase flex items-center gap-2">
+                  <AlertTriangle size={16} className="text-rose-400" />
+                  Reportar Error de Captura · #{errorPedido.ticket}
+                </h2>
+                <p className="text-[11px] text-slate-400 mt-0.5">
+                  Tienda origen: <strong className="text-teal-300">{errorPedido.tienda}</strong> · Cliente: <strong className="text-slate-200">{errorPedido.cliente}</strong>
+                </p>
+              </div>
+              <button onClick={() => setErrorModalOpen(false)} className="text-slate-400 hover:text-slate-100"><X size={20} /></button>
+            </div>
+
+            <form onSubmit={handleSaveReportarError} className="p-6 space-y-4">
+              <div className="bg-slate-950/60 border border-slate-800 rounded-xl p-3 text-xs space-y-1 text-slate-300">
+                <p><span className="text-slate-500 font-semibold">Tel registrado:</span> <span className="font-mono text-slate-100">{errorPedido.tel || 'Sin teléfono'}</span></p>
+                <p><span className="text-slate-500 font-semibold">Dirección:</span> <span className="text-slate-200">{errorPedido.dir || 'Sin dirección'}</span></p>
+              </div>
+
+              <div>
+                <label className="block text-[10px] font-bold text-slate-400 uppercase tracking-widest mb-2">
+                  ¿Qué dato está incorrecto o incompleto?
+                </label>
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
+                  {[
+                    'Dirección incorrecta o incompleta',
+                    'Teléfono incorrecto o no contesta',
+                    'Faltan referencias o núm. interior',
+                    'Error en datos de cliente o carga',
+                    'Otro error de captura'
+                  ].map((opcion) => (
+                    <button
+                      key={opcion}
+                      type="button"
+                      onClick={() => setErrorMotivo(opcion)}
+                      className={`text-left text-xs font-semibold px-3 py-2.5 rounded-lg border transition cursor-pointer ${
+                        errorMotivo === opcion
+                          ? 'bg-rose-950/70 border-rose-500 text-rose-200'
+                          : 'bg-slate-950/60 border-slate-800 text-slate-300 hover:border-slate-700'
+                      }`}
+                    >
+                      {opcion}
+                    </button>
+                  ))}
+                </div>
+              </div>
+
+              <div>
+                <label className="block text-[10px] font-bold text-slate-400 uppercase tracking-widest mb-1.5">
+                  Aclaración para la Tienda <span className="text-rose-400">*</span>
+                </label>
+                <textarea
+                  value={errorDetalle}
+                  onChange={(e) => setErrorDetalle(e.target.value)}
+                  rows={3}
+                  required
+                  placeholder="Ej: La calle no existe en ese código postal, confirmar número exterior y teléfono válido del cliente..."
+                  className="w-full bg-slate-950 border border-slate-700 focus:border-rose-500 text-slate-100 rounded-xl p-3 text-xs focus:outline-none"
+                />
+                <p className="text-[10px] text-slate-400 mt-1.5">
+                  El pedido pasará a <strong className="text-rose-300">CORREGIR DATOS</strong> hasta que la tienda lo edite; al corregirlo regresará como <strong className="text-cyan-300">RECARGADO</strong>.
+                </p>
+              </div>
+
+              <div className="flex justify-end gap-2 pt-2 border-t border-slate-800">
+                <button
+                  type="button"
+                  onClick={() => setErrorModalOpen(false)}
+                  className="px-4 py-2.5 rounded-xl bg-slate-800 hover:bg-slate-700 text-slate-300 text-xs font-bold uppercase cursor-pointer transition"
+                >
+                  Cancelar
+                </button>
+                <button
+                  type="submit"
+                  className="px-5 py-2.5 rounded-xl bg-rose-600 hover:bg-rose-500 text-white text-xs font-bold uppercase tracking-wider cursor-pointer transition shadow"
+                >
+                  Enviar a Corrección
+                </button>
+              </div>
+            </form>
           </div>
         </div>
       )}

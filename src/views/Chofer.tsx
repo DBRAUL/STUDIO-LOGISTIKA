@@ -5,9 +5,10 @@
 
 import React, { useState } from 'react';
 import { useLogistika, formatedDisplayDate, getMexicoCityDateStr } from '../context/LogistikaContext';
-import { Truck, MapPin, Phone, CheckCircle, Play, Image, Upload, RefreshCw, Wifi, WifiOff, X, AlertTriangle, Shield, Copy } from 'lucide-react';
+import { Truck, MapPin, Phone, CheckCircle, Play, Image, Upload, RefreshCw, Wifi, WifiOff, X, AlertTriangle, Shield, Copy, MessageSquareHeart } from 'lucide-react';
 import Swal from 'sweetalert2';
 import { compressBase64Image } from '../lib/imageCompressor';
+import { SignaturePad } from '../components/SignaturePad';
 
 const INCIDENCIA_OPCIONES = [
   'No hay quien reciba Materiales.',
@@ -70,6 +71,9 @@ export const Chofer: React.FC<{ lockedDriver?: string }> = ({ lockedDriver }) =>
   const [receptor, setReceptor] = useState('');
   const [comentarios, setComentarios] = useState('');
   const [capturedFotos, setCapturedFotos] = useState<string[]>([]);
+  const [satisfaccion, setSatisfaccion] = useState<'ENOJADO' | 'NORMAL' | 'ALEGRE' | undefined>(undefined);
+  const [comentarioCliente, setComentarioCliente] = useState('');
+  const [firmaCliente, setFirmaCliente] = useState('');
 
   // Active inputs inside delivery incidence report
   const [incidenciaTicketId, setIncidenciaTicketId] = useState<string | null>(null);
@@ -253,6 +257,9 @@ export const Chofer: React.FC<{ lockedDriver?: string }> = ({ lockedDriver }) =>
     setReceptor('');
     setComentarios('');
     setCapturedFotos([]);
+    setSatisfaccion(undefined);
+    setComentarioCliente('');
+    setFirmaCliente('');
   };
 
   const handleFotoUpload = (e: React.ChangeEvent<HTMLInputElement>) => {
@@ -318,7 +325,10 @@ export const Chofer: React.FC<{ lockedDriver?: string }> = ({ lockedDriver }) =>
         lng: -99.2740,
         receptor: receptorLabel,
         fotos: capturedFotos,
-        comentarioChofer: comentarios.trim()
+        comentarioChofer: comentarios.trim(),
+        ...(isEntrega && satisfaccion ? { satisfaccion } : {}),
+        ...(isEntrega && comentarioCliente.trim() ? { comentarioCliente: comentarioCliente.trim() } : {}),
+        ...(isEntrega && firmaCliente ? { firmaCliente } : {})
       });
 
       Swal.fire({
@@ -338,7 +348,10 @@ export const Chofer: React.FC<{ lockedDriver?: string }> = ({ lockedDriver }) =>
         lng: -99.2740,
         receptor: receptorLabel,
         fotos: capturedFotos,
-        comentarioChofer: comentarios.trim()
+        comentarioChofer: comentarios.trim(),
+        ...(isEntrega && satisfaccion ? { satisfaccion } : {}),
+        ...(isEntrega && comentarioCliente.trim() ? { comentarioCliente: comentarioCliente.trim() } : {}),
+        ...(isEntrega && firmaCliente ? { firmaCliente } : {})
       });
 
       Swal.fire({
@@ -356,6 +369,9 @@ export const Chofer: React.FC<{ lockedDriver?: string }> = ({ lockedDriver }) =>
     setReceptor('');
     setComentarios('');
     setCapturedFotos([]);
+    setSatisfaccion(undefined);
+    setComentarioCliente('');
+    setFirmaCliente('');
   };
 
   const handleOpenIncidencia = (task: any) => {
@@ -863,10 +879,10 @@ export const Chofer: React.FC<{ lockedDriver?: string }> = ({ lockedDriver }) =>
 
               <div>
                 <label className="block text-[10px] font-bold text-slate-400 uppercase tracking-widest mb-1.5 font-sans">
-                  Comentarios o Anotaciones de Carga/Entrega
+                  Comentarios o Anotaciones del Chofer
                 </label>
                 <textarea 
-                  placeholder="Escribe aquí observaciones, inconvenientes o detalles opcionales..."
+                  placeholder="Escribe aquí observaciones internas de carga o entrega (opcional)..."
                   value={comentarios}
                   onChange={(e) => setComentarios(e.target.value)}
                   rows={2}
@@ -874,12 +890,97 @@ export const Chofer: React.FC<{ lockedDriver?: string }> = ({ lockedDriver }) =>
                 />
               </div>
 
+              {activeTaskList.find(t => t.id === completionTicketId)?.tipo === 'Entrega' && (
+                <div className="mt-2 pt-4 border-t-2 border-teal-800/60 space-y-4">
+                  <div className="bg-teal-950/40 border border-teal-800/70 rounded-xl p-3 space-y-1">
+                    <div className="flex items-center justify-between gap-2">
+                      <span className="text-[11px] font-black uppercase tracking-wider text-teal-300 flex items-center gap-1.5">
+                        <MessageSquareHeart size={14} className="text-teal-400" />
+                        Opinión y Firma del Cliente
+                      </span>
+                      <span className="text-[9px] font-bold uppercase px-2 py-0.5 rounded bg-slate-900 text-slate-300 border border-slate-700">
+                        Opcional
+                      </span>
+                    </div>
+                    <p className="text-[11px] text-teal-100/90 leading-relaxed">
+                      <strong>Indicación al chofer:</strong> Por favor invita amablemente al cliente (o a quien recibe el material) a calificar cómo fue nuestro servicio, dejarnos sus comentarios y firmar abajo antes de finalizar.
+                    </p>
+                  </div>
+
+                  {/* 1. Caritas de satisfacción */}
+                  <div>
+                    <label className="block text-[10px] font-bold text-slate-300 uppercase tracking-widest mb-2">
+                      1. ¿Cómo califica su experiencia de entrega?
+                    </label>
+                    <div className="grid grid-cols-3 gap-2">
+                      {[
+                        {
+                          value: 'ENOJADO' as const,
+                          emoji: '😠',
+                          label: 'Malo',
+                          activeCls: 'bg-rose-950/80 border-rose-500 text-rose-200 ring-2 ring-rose-500/40',
+                          idleCls: 'bg-slate-950/70 border-slate-800 text-slate-300 hover:border-rose-800'
+                        },
+                        {
+                          value: 'NORMAL' as const,
+                          emoji: '😐',
+                          label: 'Normal',
+                          activeCls: 'bg-amber-950/80 border-amber-500 text-amber-200 ring-2 ring-amber-500/40',
+                          idleCls: 'bg-slate-950/70 border-slate-800 text-slate-300 hover:border-amber-800'
+                        },
+                        {
+                          value: 'ALEGRE' as const,
+                          emoji: '😊',
+                          label: 'Alegre',
+                          activeCls: 'bg-emerald-950/80 border-emerald-500 text-emerald-200 ring-2 ring-emerald-500/40',
+                          idleCls: 'bg-slate-950/70 border-slate-800 text-slate-300 hover:border-emerald-800'
+                        }
+                      ].map(opt => {
+                        const isSelected = satisfaccion === opt.value;
+                        return (
+                          <button
+                            key={opt.value}
+                            type="button"
+                            onClick={() => setSatisfaccion(prev => (prev === opt.value ? undefined : opt.value))}
+                            className={`flex flex-col items-center justify-center py-2.5 px-2 rounded-xl border transition cursor-pointer ${
+                              isSelected ? opt.activeCls : opt.idleCls
+                            }`}
+                          >
+                            <span className="text-2xl leading-none mb-1">{opt.emoji}</span>
+                            <span className="text-[11px] font-extrabold uppercase tracking-wide">{opt.label}</span>
+                          </button>
+                        );
+                      })}
+                    </div>
+                  </div>
+
+                  {/* 2. Comentarios del cliente (siempre visible) */}
+                  <div>
+                    <label className="block text-[10px] font-bold text-slate-300 uppercase tracking-widest mb-1.5">
+                      2. Comentarios del Cliente
+                    </label>
+                    <textarea
+                      placeholder="Espacio para que el cliente escriba comentarios buenos, sugerencias o cualquier detalle de su entrega (opcional)..."
+                      value={comentarioCliente}
+                      onChange={(e) => setComentarioCliente(e.target.value)}
+                      rows={2}
+                      className="w-full bg-slate-950 border border-slate-700 text-slate-100 text-xs rounded-lg p-2.5 focus:outline-none focus:ring-1 focus:ring-teal-500 font-medium"
+                    />
+                  </div>
+
+                  {/* 3. Firma electrónica táctil */}
+                  <div>
+                    <SignaturePad value={firmaCliente} onChange={setFirmaCliente} />
+                  </div>
+                </div>
+              )}
+
               <div className="pt-2 border-t border-slate-800">
                 <button 
                   onClick={handleCompleteTask}
                   className="w-full bg-rose-600 hover:bg-rose-500 text-white font-black py-3 rounded-lg text-xs uppercase tracking-widest shadow shadow-rose-950 transition cursor-pointer"
                 >
-                  Confirmar Firma de Conclusión ✔️
+                  Confirmar Conclusión ✔️
                 </button>
               </div>
             </div>

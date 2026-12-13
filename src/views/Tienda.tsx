@@ -6,9 +6,10 @@
 import React, { useState } from 'react';
 import { useLogistika, formatedDisplayDate, formatedDisplayDateTime } from '../context/LogistikaContext';
 import { Pedido } from '../types';
-import { Plus, Search, MapPin, Phone, MessageSquare, Edit2, Calendar, FileText, X, Check, Eye, Upload, AlertTriangle, Camera } from 'lucide-react';
+import { Plus, Search, MapPin, Phone, MessageSquare, Edit2, Calendar, FileText, X, Check, Eye, Upload, AlertTriangle, Camera, CheckCircle2 } from 'lucide-react';
 import Swal from 'sweetalert2';
 import { compressBase64Image } from '../lib/imageCompressor';
+import { SatisfaccionEntregaCard } from '../components/SatisfaccionEntregaCard';
 
 export const Tienda: React.FC<{ lockedStore?: string }> = ({ lockedStore }) => {
   const {
@@ -22,10 +23,12 @@ export const Tienda: React.FC<{ lockedStore?: string }> = ({ lockedStore }) => {
   const [internalTiendaSelec, setInternalTiendaSelec] = useState<string>(tiendas[0]?.nombre || 'TEKNO INTERLOMAS');
   const tiendaSelec = lockedStore || internalTiendaSelec;
   const [buscar, setBuscar] = useState<string>('');
+  const [soloPorCorregir, setSoloPorCorregir] = useState(false);
   
   // Modal states
   const [modalOpen, setModalOpen] = useState(false);
   const [esEdicion, setEsEdicion] = useState(false);
+  const [editingTarget, setEditingTarget] = useState<Pedido | null>(null);
   const [ticketNum, setTicketNum] = useState('');
   const [clienteNombre, setClienteNombre] = useState('');
   const [clienteTel, setClienteTel] = useState('');
@@ -54,13 +57,23 @@ export const Tienda: React.FC<{ lockedStore?: string }> = ({ lockedStore }) => {
   const activeSiglas = tiendas.find(t => t.nombre === tiendaSelec)?.siglas || 'TIV';
 
   const filterPedidos = pedidos.filter(p => p.tienda.toUpperCase() === tiendaSelec.toUpperCase());
-  const displayPedidos = filterPedidos.filter(p => {
-    const q = buscar.toLowerCase();
-    return p.ticket.toLowerCase().includes(q) ||
-           p.cliente.toLowerCase().includes(q) ||
-           (p.dir || '').toLowerCase().includes(q) ||
-           (p.tel || '').includes(q);
-  });
+  const corregirCount = filterPedidos.filter(p => p.estatus.toUpperCase() === 'CORREGIR DATOS').length;
+  const recargadosTiendaCount = filterPedidos.filter(p => p.estatus.toUpperCase() === 'RECARGADO').length;
+
+  const displayPedidos = filterPedidos
+    .filter(p => !soloPorCorregir || p.estatus.toUpperCase() === 'CORREGIR DATOS')
+    .filter(p => {
+      const q = buscar.toLowerCase();
+      return p.ticket.toLowerCase().includes(q) ||
+             p.cliente.toLowerCase().includes(q) ||
+             (p.dir || '').toLowerCase().includes(q) ||
+             (p.tel || '').includes(q);
+    })
+    .sort((a, b) => {
+      const aCorr = a.estatus.toUpperCase() === 'CORREGIR DATOS' ? 0 : 1;
+      const bCorr = b.estatus.toUpperCase() === 'CORREGIR DATOS' ? 0 : 1;
+      return aCorr - bCorr;
+    });
 
   const uniqueCustomers = Array.from(new Set(pedidos.map(p => p.cliente))).map(cli => {
     return pedidos.find(p => p.cliente === cli);
@@ -95,6 +108,7 @@ export const Tienda: React.FC<{ lockedStore?: string }> = ({ lockedStore }) => {
 
   const handleOpenNuevo = () => {
     setEsEdicion(false);
+    setEditingTarget(null);
     setTicketNum('');
     setClienteNombre('');
     setClienteTel('');
@@ -111,6 +125,7 @@ export const Tienda: React.FC<{ lockedStore?: string }> = ({ lockedStore }) => {
 
   const handleOpenEdicion = (p: Pedido) => {
     setEsEdicion(true);
+    setEditingTarget(p);
     // remove store initials to isolate pure ticket number
     const numPart = p.ticket.replace(activeSiglas, '');
     setTicketNum(numPart);
@@ -225,7 +240,21 @@ export const Tienda: React.FC<{ lockedStore?: string }> = ({ lockedStore }) => {
 
     const res = guardarPedidoTienda(payload);
     if (res.success) {
+      const fueCorreccion = editingTarget?.estatus?.toUpperCase() === 'CORREGIR DATOS';
       setModalOpen(false);
+      setEditingTarget(null);
+      if (fueCorreccion) {
+        if (corregirCount <= 1) setSoloPorCorregir(false);
+        Swal.fire({
+          icon: 'success',
+          title: 'Pedido Corregido (RECARGADO)',
+          text: `Ticket #${ticketCompleto} actualizado y reenviado a Logística para su programación.`,
+          timer: 2000,
+          showConfirmButton: false,
+          background: '#0d1b2a',
+          color: '#fff'
+        });
+      }
     } else {
       const err = res.error || 'Ocurrió un error inesperado';
       setMsgError(err);
@@ -293,6 +322,38 @@ export const Tienda: React.FC<{ lockedStore?: string }> = ({ lockedStore }) => {
         </button>
       </div>
 
+      {/* Alert banners for capture errors returned by Logistics */}
+      {corregirCount > 0 && (
+        <button
+          type="button"
+          onClick={() => setSoloPorCorregir(prev => !prev)}
+          className={`w-full p-3.5 rounded-xl border text-left transition flex items-center justify-between gap-3 cursor-pointer ${
+            soloPorCorregir
+              ? 'bg-rose-950/60 border-rose-400 text-rose-100'
+              : 'bg-rose-950/30 border-rose-700/80 hover:border-rose-500 text-rose-200'
+          }`}
+        >
+          <div className="flex items-center gap-2.5 text-xs font-bold">
+            <AlertTriangle size={18} className="text-rose-400 shrink-0" />
+            <span>
+              Atención: Tienes {corregirCount} {corregirCount === 1 ? 'pedido devuelto por Logística' : 'pedidos devueltos por Logística'} con datos por corregir (dirección o teléfono).
+            </span>
+          </div>
+          <span className="text-[10px] font-black uppercase tracking-wider bg-rose-800/80 border border-rose-500 px-2.5 py-1 rounded-full shrink-0 whitespace-nowrap">
+            {soloPorCorregir ? 'Ver Todos' : 'Filtrar Pendientes'}
+          </span>
+        </button>
+      )}
+
+      {recargadosTiendaCount > 0 && corregirCount === 0 && (
+        <div className="p-3 rounded-xl border border-cyan-800/70 bg-cyan-950/25 text-cyan-200 text-xs font-semibold flex items-center gap-2">
+          <CheckCircle2 size={16} className="text-cyan-400 shrink-0" />
+          <span>
+            {recargadosTiendaCount} {recargadosTiendaCount === 1 ? 'pedido corregido espera' : 'pedidos corregidos esperan'} programación en Logística (estatus <strong className="text-cyan-300">RECARGADO</strong>).
+          </span>
+        </div>
+      )}
+
       {/* Search Input Filter */}
       <div className="relative">
         <Search className="absolute left-3 top-1/2 -translate-y-1/2 text-slate-400" size={18} />
@@ -322,7 +383,13 @@ export const Tienda: React.FC<{ lockedStore?: string }> = ({ lockedStore }) => {
             const hasFoto = p.fotoUrl && p.fotoUrl.trim() !== '';
 
             return (
-              <div key={p.ticket} className="bg-slate-900/60 border border-slate-800 rounded-2xl p-5 flex flex-col justify-between hover:border-slate-700 transition shadow-inner">
+              <div key={p.ticket} className={`rounded-2xl p-5 flex flex-col justify-between transition shadow-inner border ${
+                p.estatus === 'CORREGIR DATOS'
+                  ? 'bg-rose-950/15 border-rose-600/85 hover:border-rose-500'
+                  : p.estatus === 'RECARGADO'
+                  ? 'bg-slate-900/60 border-cyan-700/70 hover:border-cyan-500'
+                  : 'bg-slate-900/60 border-slate-800 hover:border-slate-700'
+              }`}>
                 <div className="space-y-4">
                   {/* Header metadata */}
                   <div className="flex justify-between items-start gap-2">
@@ -334,10 +401,13 @@ export const Tienda: React.FC<{ lockedStore?: string }> = ({ lockedStore }) => {
                     </div>
 
                     {/* Status Badge */}
-                    <span className={`text-[10px] uppercase tracking-wider font-extrabold px-2.5 py-1 rounded-full ${
+                    <span className={`text-[10px] uppercase tracking-wider font-extrabold px-2.5 py-1 rounded-full whitespace-nowrap shrink-0 ${
+                      p.estatus === 'CORREGIR DATOS' ? 'bg-rose-950 text-rose-300 border border-rose-700' :
+                      p.estatus === 'RECARGADO' ? 'bg-cyan-950 text-cyan-300 border border-cyan-700' :
                       p.estatus === 'CARGADO' ? 'bg-indigo-950 text-indigo-400 border border-indigo-900' :
                       p.estatus === 'PROGRAMADO' ? 'bg-amber-950 text-amber-400 border border-amber-900' :
                       p.estatus === 'EN RUTA' ? 'bg-teal-950 text-teal-400 border border-teal-900' :
+                      p.estatus === 'EN PAQUETERÍA' ? 'bg-sky-950 text-sky-300 border border-sky-800' :
                       p.estatus === 'FINALIZADO' ? 'bg-emerald-950 text-emerald-400 border border-emerald-900' :
                       p.estatus === 'REPROGRAMAR POR INCIDENCIA' ? 'bg-rose-950 text-rose-400 border border-rose-800' :
                       'bg-slate-800 text-slate-400 border border-slate-700'
@@ -412,8 +482,26 @@ export const Tienda: React.FC<{ lockedStore?: string }> = ({ lockedStore }) => {
                     )}
                   </div>
 
-                  {/* Assigned driver and routing dateenv details */}
-                  {p.chofer && (
+                  {/* Assigned driver or external carrier details */}
+                  {(p.tipoEnvio === 'PAQUETERIA' || p.estatus === 'EN PAQUETERÍA' || p.paqueteriaNombre) ? (
+                    <div className="text-[11px] bg-sky-950/25 text-sky-300 p-2.5 rounded-lg border border-sky-900/40 space-y-1">
+                      <div className="flex justify-between items-center gap-2">
+                        <span className="font-semibold">
+                          📦 Paquetería: {p.paqueteriaNombre || 'Externa'}
+                        </span>
+                        {p.dateenv && (
+                          <span className="bg-sky-950 border border-sky-900 rounded px-1.5 py-0.5 shrink-0">
+                            Envío: {formatedDisplayDate(p.dateenv)}
+                          </span>
+                        )}
+                      </div>
+                      {p.paqueteriaGuia && (
+                        <div className="text-[10px] font-mono text-sky-200/90">
+                          Guía: {p.paqueteriaGuia}
+                        </div>
+                      )}
+                    </div>
+                  ) : p.chofer && (
                     <div className="text-[11px] bg-teal-950/20 text-teal-300 p-2 rounded-lg border border-teal-900/30 flex justify-between items-center">
                       <span className="font-semibold flex items-center gap-1">
                         🚚 Chofer: {p.chofer}
@@ -422,6 +510,34 @@ export const Tienda: React.FC<{ lockedStore?: string }> = ({ lockedStore }) => {
                         <span className="bg-teal-950 border border-teal-900 rounded px-1.5 py-0.5">
                           Envío: {formatedDisplayDate(p.dateenv)}
                         </span>
+                      )}
+                    </div>
+                  )}
+
+                  {(p.estatus === 'CORREGIR DATOS' || p.estatus === 'RECARGADO') && p.errorCapturaMotivo && (
+                    <div className={`rounded-lg p-2.5 text-[11px] space-y-1 border ${
+                      p.estatus === 'CORREGIR DATOS'
+                        ? 'bg-rose-950/45 border-rose-700/80'
+                        : 'bg-cyan-950/30 border-cyan-800/70'
+                    }`}>
+                      <div className={`flex items-center justify-between gap-2 ${
+                        p.estatus === 'CORREGIR DATOS' ? 'text-rose-300' : 'text-cyan-300'
+                      }`}>
+                        <span className="font-extrabold uppercase tracking-wider text-[9px] flex items-center gap-1">
+                          {p.estatus === 'CORREGIR DATOS' ? <AlertTriangle size={11} /> : <CheckCircle2 size={11} />}
+                          {p.estatus === 'CORREGIR DATOS' ? `Reportado por ${p.errorCapturaReportadoPor || 'Logística'}` : 'Corregido y reenviado a Logística'}
+                        </span>
+                        {(p.estatus === 'CORREGIR DATOS' ? p.errorCapturaFecha : p.errorCapturaCorregidoFecha) && (
+                          <span className="font-mono text-[9px] opacity-80">
+                            {formatedDisplayDateTime((p.estatus === 'CORREGIR DATOS' ? p.errorCapturaFecha : p.errorCapturaCorregidoFecha) || '')}
+                          </span>
+                        )}
+                      </div>
+                      <p className="font-bold text-slate-100">{p.errorCapturaMotivo}</p>
+                      {p.errorCapturaDetalle && (
+                        <p className="text-slate-200/90 bg-slate-950/60 p-1.5 rounded italic whitespace-pre-wrap break-words">
+                          {p.errorCapturaDetalle}
+                        </p>
                       )}
                     </div>
                   )}
@@ -471,16 +587,23 @@ export const Tienda: React.FC<{ lockedStore?: string }> = ({ lockedStore }) => {
                       )}
                     </div>
                   )}
+                  {(p.satisfaccion || p.comentarioCliente || p.firmaCliente) && (
+                    <SatisfaccionEntregaCard pedido={p} compact />
+                  )}
                 </div>
 
                 <div className="flex items-center justify-between gap-2 pt-4 border-t border-slate-800 mt-4">
                   <div className="flex items-center gap-2">
                     <button 
                       onClick={() => handleOpenEdicion(p)}
-                      className="flex items-center gap-1.5 text-xs text-slate-300 hover:text-white bg-slate-800 hover:bg-slate-700 px-3.5 py-2 rounded-lg font-semibold transition border border-slate-700/60 cursor-pointer"
+                      className={`flex items-center gap-1.5 text-xs px-3.5 py-2 rounded-lg font-semibold transition border cursor-pointer ${
+                        p.estatus === 'CORREGIR DATOS'
+                          ? 'bg-rose-600 hover:bg-rose-500 text-white border-rose-500 shadow'
+                          : 'text-slate-300 hover:text-white bg-slate-800 hover:bg-slate-700 border-slate-700/60'
+                      }`}
                     >
                       <Edit2 size={12} />
-                      Editar
+                      {p.estatus === 'CORREGIR DATOS' ? 'Corregir Datos' : 'Editar'}
                     </button>
 
                     {p.captura && p.captura.trim() !== '' && (
@@ -538,6 +661,23 @@ export const Tienda: React.FC<{ lockedStore?: string }> = ({ lockedStore }) => {
             </div>
 
             <form onSubmit={handleSubmit} className="p-6 space-y-4 overflow-y-auto flex-grow">
+              {editingTarget?.estatus === 'CORREGIR DATOS' && editingTarget.errorCapturaMotivo && (
+                <div className="bg-rose-950/45 border border-rose-700 rounded-xl p-3.5 space-y-1 text-xs">
+                  <span className="font-extrabold uppercase tracking-wider text-[10px] text-rose-300 flex items-center gap-1.5">
+                    <AlertTriangle size={13} className="text-rose-400" />
+                    Incidencia reportada por Logística: {editingTarget.errorCapturaMotivo}
+                  </span>
+                  {editingTarget.errorCapturaDetalle && (
+                    <p className="text-slate-100 bg-slate-950/60 p-2 rounded-lg italic whitespace-pre-wrap break-words">
+                      {editingTarget.errorCapturaDetalle}
+                    </p>
+                  )}
+                  <p className="text-[11px] text-rose-200/80">
+                    Al guardar los datos corregidos, el pedido cambiará automáticamente a <strong className="text-cyan-300">RECARGADO</strong>.
+                  </p>
+                </div>
+              )}
+
               {msgError && (
                 <div className="bg-rose-950/40 text-rose-400 border border-rose-900/60 p-3 rounded-lg text-xs font-semibold">
                   {msgError}
@@ -756,7 +896,11 @@ export const Tienda: React.FC<{ lockedStore?: string }> = ({ lockedStore }) => {
                   type="submit"
                   className="w-full bg-gradient-to-r from-teal-600 to-emerald-600 hover:from-teal-500 hover:to-emerald-500 text-white font-bold py-3 px-4 rounded-xl text-sm transition shadow-lg shadow-teal-900/10 cursor-pointer"
                 >
-                  {esEdicion ? 'ACTUALIZAR CAMBIOS' : 'GUARDAR PEDIDO'}
+                  {editingTarget?.estatus === 'CORREGIR DATOS'
+                    ? 'CORREGIR Y MARCAR COMO RECARGADO'
+                    : esEdicion
+                    ? 'ACTUALIZAR CAMBIOS'
+                    : 'GUARDAR PEDIDO'}
                 </button>
               </div>
             </form>

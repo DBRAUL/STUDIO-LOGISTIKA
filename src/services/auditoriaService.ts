@@ -428,10 +428,26 @@ export interface ResumenGasolinaRealExport {
   }>;
 }
 
+export interface ResumenPaqueteriaExport {
+  totalEnvios: number;
+  costoTotal: number;
+  costoPromedio: number;
+  gastoFlotillaTotal: number;
+  porcentajeSobreTotalLogistico: number;
+  filas: Array<{
+    paqueteria: string;
+    envios: number;
+    costoTotal: number;
+    costoPromedio: number;
+    porcentajeGasto: number;
+  }>;
+}
+
 export const exportarAuditoriaCSV = (
   datos: AuditoriaProcesada,
   tituloPeriodo: string,
-  gasolinaReal?: ResumenGasolinaRealExport
+  gasolinaReal?: ResumenGasolinaRealExport,
+  paqueteriasResumen?: ResumenPaqueteriaExport
 ) => {
   const lines: string[] = [];
 
@@ -457,6 +473,11 @@ export const exportarAuditoriaCSV = (
     lines.push(`Litros Reales Cargados,${gasolinaReal.totalLitrosReales.toFixed(2)} L`);
     lines.push(`Gasto Real Pagado,$${gasolinaReal.totalMontoReal.toFixed(2)} MXN`);
     lines.push(`Diferencia Real vs Estimado,$${gasolinaReal.diferenciaMxn.toFixed(2)} MXN`);
+  }
+  if (paqueteriasResumen && paqueteriasResumen.totalEnvios > 0) {
+    lines.push(`Envíos por Paquetería Externa,${paqueteriasResumen.totalEnvios}`);
+    lines.push(`Gasto Total Paquetería Externa,$${paqueteriasResumen.costoTotal.toFixed(2)} MXN`);
+    lines.push(`Costo Promedio por Envío Paquetería,$${paqueteriasResumen.costoPromedio.toFixed(2)} MXN`);
   }
   lines.push('');
 
@@ -493,6 +514,18 @@ export const exportarAuditoriaCSV = (
       lines.push(`"${f.unidadId}","${f.placa}",${f.recargas},${f.litrosReales.toFixed(2)},${f.precioPromReal.toFixed(2)},${f.costoEstMxn.toFixed(2)},${f.gastoRealMxn.toFixed(2)},${f.diferenciaMxn.toFixed(2)}`);
     });
     lines.push(`TOTALES,,${gasolinaReal.totalRecargas},${gasolinaReal.totalLitrosReales.toFixed(2)},${gasolinaReal.precioPromReal.toFixed(2)},${datos.kpis.gastoCombustibleTotal.toFixed(2)},${gasolinaReal.totalMontoReal.toFixed(2)},${gasolinaReal.diferenciaMxn.toFixed(2)}`);
+  }
+
+  if (paqueteriasResumen && paqueteriasResumen.filas.length > 0) {
+    lines.push('');
+    lines.push('--- 5. ENVÍOS POR PAQUETERÍA EXTERNA VS FLOTILLA ---');
+    lines.push('Empresa Paquetería,Envíos,Costo Total (MXN),Costo Promedio (MXN),% del Gasto Paquetería');
+    paqueteriasResumen.filas.forEach(p => {
+      lines.push(`"${p.paqueteria}",${p.envios},${p.costoTotal.toFixed(2)},${p.costoPromedio.toFixed(2)},${p.porcentajeGasto.toFixed(1)}%`);
+    });
+    lines.push(`TOTAL PAQUETERÍAS,${paqueteriasResumen.totalEnvios},${paqueteriasResumen.costoTotal.toFixed(2)},${paqueteriasResumen.costoPromedio.toFixed(2)},100.0%`);
+    lines.push(`COMPARATIVA FLOTILLA (COMBUSTIBLE),,$${paqueteriasResumen.gastoFlotillaTotal.toFixed(2)},,`);
+    lines.push(`% PAQUETERÍA DEL GASTO LOGÍSTICO TOTAL,${paqueteriasResumen.porcentajeSobreTotalLogistico.toFixed(1)}%,,,`);
   }
 
   const csvContent = BOM + lines.join('\r\n');

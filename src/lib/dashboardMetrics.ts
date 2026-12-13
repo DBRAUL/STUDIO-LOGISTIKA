@@ -19,6 +19,16 @@ export interface TiempoStats {
   mismoDiaPct: string;
 }
 
+export interface SatisfaccionStats {
+  evaluados: number;
+  alegres: number;
+  normales: number;
+  enojados: number;
+  pctAlegres: string;
+  conFirma: number;
+  conComentario: number;
+}
+
 export interface ResumenSucursalItem {
   tienda: string;
   total: number;
@@ -26,6 +36,7 @@ export interface ResumenSucursalItem {
   enProceso: number;
   pct: string;
   tiempos: TiempoStats;
+  satisfaccion: SatisfaccionStats;
 }
 
 export interface ResumenChoferItem {
@@ -35,6 +46,7 @@ export interface ResumenChoferItem {
   pendientes: number;
   pct: string;
   tiempos: TiempoStats;
+  satisfaccion: SatisfaccionStats;
 }
 
 export interface MatrizTiendaChoferRow {
@@ -216,6 +228,33 @@ const computeTiempoStats = (durations: { diffMs: number; sameDay: boolean }[]): 
   };
 };
 
+const computeSatisfaccionStats = (items: (Pedido | HistorialEntrega)[]): SatisfaccionStats => {
+  let alegres = 0;
+  let normales = 0;
+  let enojados = 0;
+  let conFirma = 0;
+  let conComentario = 0;
+
+  items.forEach(p => {
+    if (p.satisfaccion === 'ALEGRE') alegres++;
+    else if (p.satisfaccion === 'NORMAL') normales++;
+    else if (p.satisfaccion === 'ENOJADO') enojados++;
+    if (p.firmaCliente) conFirma++;
+    if (p.comentarioCliente && p.comentarioCliente.trim() !== '') conComentario++;
+  });
+
+  const evaluados = alegres + normales + enojados;
+  return {
+    evaluados,
+    alegres,
+    normales,
+    enojados,
+    pctAlegres: evaluados > 0 ? ((alegres / evaluados) * 100).toFixed(1) : '0.0',
+    conFirma,
+    conComentario
+  };
+};
+
 export const computeDashboardMetrics = (
   pedidos: (Pedido | HistorialEntrega)[],
   logs: LogRuta[] = []
@@ -261,6 +300,28 @@ export const computeDashboardMetrics = (
   });
 
   const tiemposGlobales = computeTiempoStats(globalDurations);
+  const satisfaccionGlobal = computeSatisfaccionStats(pedidos);
+
+  const tiendaPedidosMap = new Map<string, (Pedido | HistorialEntrega)[]>();
+  const choferPedidosMap = new Map<string, (Pedido | HistorialEntrega)[]>();
+  pedidos.forEach(p => {
+    const tKey = (p.tienda || 'SIN SUCURSAL').trim().toUpperCase();
+    if (!tiendaPedidosMap.has(tKey)) tiendaPedidosMap.set(tKey, []);
+    tiendaPedidosMap.get(tKey)!.push(p);
+
+    const chKey = p.chofer && p.chofer.trim() !== '' ? p.chofer.trim().toUpperCase() : 'SIN ASIGNAR / OTROS';
+    if (!choferPedidosMap.has(chKey)) choferPedidosMap.set(chKey, []);
+    choferPedidosMap.get(chKey)!.push(p);
+  });
+
+  const comentariosClientesRecientes = pedidos
+    .filter(p => p.satisfaccion || (p.comentarioCliente && p.comentarioCliente.trim() !== '') || p.firmaCliente)
+    .sort((a, b) => {
+      const aEnojado = a.satisfaccion === 'ENOJADO' ? 1 : 0;
+      const bEnojado = b.satisfaccion === 'ENOJADO' ? 1 : 0;
+      if (aEnojado !== bEnojado) return bEnojado - aEnojado;
+      return (b.fechaFinalizado || b.fecha || '').localeCompare(a.fechaFinalizado || a.fecha || '');
+    });
 
   // Cartera & Recurrencia
   const clientesMap = new Map<string, ClienteRecurrenciaItem>();
@@ -324,7 +385,8 @@ export const computeDashboardMetrics = (
       finalizados: item.finalizados,
       enProceso: item.enProceso,
       pct: totalRegistros > 0 ? ((item.total / totalRegistros) * 100).toFixed(1) : '0',
-      tiempos: computeTiempoStats(tiendaDurationsMap.get(item.key) || [])
+      tiempos: computeTiempoStats(tiendaDurationsMap.get(item.key) || []),
+      satisfaccion: computeSatisfaccionStats(tiendaPedidosMap.get(item.key) || [])
     }))
     .sort((a, b) => b.total - a.total);
 
@@ -361,7 +423,8 @@ export const computeDashboardMetrics = (
       entregados: item.entregados,
       pendientes: item.pendientes,
       pct: totalRegistros > 0 ? ((item.asignados / totalRegistros) * 100).toFixed(1) : '0',
-      tiempos: computeTiempoStats(choferDurationsMap.get(item.key) || [])
+      tiempos: computeTiempoStats(choferDurationsMap.get(item.key) || []),
+      satisfaccion: computeSatisfaccionStats(choferPedidosMap.get(item.key) || [])
     }))
     .sort((a, b) => b.asignados - a.asignados);
 
@@ -479,6 +542,8 @@ export const computeDashboardMetrics = (
       months,
       dataRows: matrizSucursalMesRows
     },
-    pedidosActivosEnRuta
+    pedidosActivosEnRuta,
+    satisfaccionGlobal,
+    comentariosClientesRecientes
   };
 };

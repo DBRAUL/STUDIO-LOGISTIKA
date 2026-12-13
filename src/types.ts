@@ -13,7 +13,11 @@ export interface Pedido {
   ref: string; // Col G
   tipo: string; // Col H (Todo el Ticket | Entrega Parcial)
   obs: string; // Col I
-  estatus: 'CARGADO' | 'PENDIENTE' | 'EN PROCESO / COMPRA' | 'PARCIAL' | 'ENTREGA INMEDIATA' | 'REVISADO' | 'PROGRAMADO' | 'EN RUTA' | 'FINALIZADO' | 'REPROGRAMAR POR INCIDENCIA'; // Col J
+  estatus: 'CARGADO' | 'RECARGADO' | 'CORREGIR DATOS' | 'PENDIENTE' | 'EN PROCESO / COMPRA' | 'PARCIAL' | 'ENTREGA INMEDIATA' | 'REVISADO' | 'PROGRAMADO' | 'EN RUTA' | 'EN PAQUETERÍA' | 'FINALIZADO' | 'REPROGRAMAR POR INCIDENCIA'; // Col J
+  tipoEnvio?: 'CHOFER' | 'PAQUETERIA';
+  paqueteriaNombre?: string;
+  paqueteriaCosto?: number;
+  paqueteriaGuia?: string;
   comprasObs?: string; // Col K
   comprasUbic?: string; // Col L
   chofer?: string; // Col M
@@ -35,6 +39,14 @@ export interface Pedido {
   incidenciaFecha?: string; // Timestamp when incidence was reported
   incidenciaChofer?: string; // Driver who reported the incidence
   incidenciaFotos?: string[]; // Optional photo evidence attached to incidence
+  errorCapturaMotivo?: string; // Capture error reason reported by Logistics/Admin
+  errorCapturaDetalle?: string; // Detailed explanation of what store must fix
+  errorCapturaFecha?: string; // Timestamp when capture error was reported
+  errorCapturaReportadoPor?: string; // LOGISTICA or ADMIN
+  errorCapturaCorregidoFecha?: string; // Timestamp when store fixed and reloaded the order
+  satisfaccion?: 'ENOJADO' | 'NORMAL' | 'ALEGRE'; // Customer satisfaction rating at delivery
+  comentarioCliente?: string; // Customer feedback comments at delivery
+  firmaCliente?: string; // Customer touch signature (data URL PNG)
 }
 
 export interface Recoleccion {
@@ -133,6 +145,13 @@ export interface ProveedorConfig {
   nombre: string;
   direccion: string;
   referencia: string;
+}
+
+export interface PaqueteriaConfig {
+  id: string;
+  nombre: string;
+  direccion: string;
+  telefono: string;
 }
 
 export interface TiendaConfig {

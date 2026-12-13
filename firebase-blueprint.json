@@ -14,7 +14,11 @@
         "ref": { "type": "string" },
         "tipo": { "type": "string" },
         "obs": { "type": "string" },
-        "estatus": { "type": "string", "enum": ["CARGADO", "PENDIENTE", "EN PROCESO / COMPRA", "PARCIAL", "ENTREGA INMEDIATA", "REVISADO", "PROGRAMADO", "EN RUTA", "FINALIZADO", "REPROGRAMAR POR INCIDENCIA"] },
+        "estatus": { "type": "string", "enum": ["CARGADO", "RECARGADO", "CORREGIR DATOS", "PENDIENTE", "EN PROCESO / COMPRA", "PARCIAL", "ENTREGA INMEDIATA", "REVISADO", "PROGRAMADO", "EN RUTA", "EN PAQUETERÍA", "FINALIZADO", "REPROGRAMAR POR INCIDENCIA"] },
+        "tipoEnvio": { "type": "string", "enum": ["CHOFER", "PAQUETERIA"] },
+        "paqueteriaNombre": { "type": "string" },
+        "paqueteriaCosto": { "type": "number" },
+        "paqueteriaGuia": { "type": "string" },
         "comprasObs": { "type": "string" },
         "comprasUbic": { "type": "string" },
         "chofer": { "type": "string" },
@@ -30,7 +34,15 @@
         "incidenciaMotivo": { "type": "string" },
         "incidenciaDetalle": { "type": "string" },
         "incidenciaFecha": { "type": "string" },
-        "incidenciaChofer": { "type": "string" }
+        "incidenciaChofer": { "type": "string" },
+        "errorCapturaMotivo": { "type": "string" },
+        "errorCapturaDetalle": { "type": "string" },
+        "errorCapturaFecha": { "type": "string" },
+        "errorCapturaReportadoPor": { "type": "string" },
+        "errorCapturaCorregidoFecha": { "type": "string" },
+        "satisfaccion": { "type": "string", "enum": ["ENOJADO", "NORMAL", "ALEGRE"] },
+        "comentarioCliente": { "type": "string" },
+        "firmaCliente": { "type": "string" }
       },
       "required": ["ticket", "tienda", "estatus"]
     },
@@ -179,6 +191,18 @@
         "creadoEn": { "type": "string" }
       },
       "required": ["id", "unidadId", "fecha", "litros", "monto"]
+    },
+    "PaqueteriaConfig": {
+      "title": "Paqueteria",
+      "description": "Catálogo de empresas de paquetería externa",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string" },
+        "nombre": { "type": "string" },
+        "direccion": { "type": "string" },
+        "telefono": { "type": "string" }
+      },
+      "required": ["id", "nombre"]
     }
   },
   "firestore": {
@@ -197,6 +221,10 @@
     "proveedores": {
       "schema": { "$ref": "#/entities/ProveedorConfig" },
       "description": "Catálogo de proveedores para recolecciones"
+    },
+    "paqueterias": {
+      "schema": { "$ref": "#/entities/PaqueteriaConfig" },
+      "description": "Catálogo de empresas de paquetería externa"
     },
     "tiendas": {
       "schema": { "$ref": "#/entities/TiendaConfig" },

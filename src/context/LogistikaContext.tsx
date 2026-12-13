@@ -4,7 +4,7 @@
  */
 
 import React, { createContext, useContext, useState, useEffect, useRef } from 'react';
-import { Pedido, Recoleccion, ChoferConfig, ProveedorConfig, TiendaConfig, LogRuta, HistorialEntrega, HistorialRecoleccion, KilometrajeRegistro, UnidadConfig, MantenimientoRegistro, CargaGasolina } from '../types';
+import { Pedido, Recoleccion, ChoferConfig, ProveedorConfig, PaqueteriaConfig, TiendaConfig, LogRuta, HistorialEntrega, HistorialRecoleccion, KilometrajeRegistro, UnidadConfig, MantenimientoRegistro, CargaGasolina } from '../types';
 import { db } from '../lib/firebase';
 import { 
   collection, 
@@ -172,11 +172,21 @@ const initialTiendasMock: TiendaConfig[] = [
   { nombre: 'TEKNO SANTA FE', direccion: 'VASCO DE QUIROGA 3800, LOMAS DE SANTA FE', siglas: 'TSF' }
 ];
 
+const initialPaqueteriasMock: PaqueteriaConfig[] = [
+  { id: 'LALAMOVE', nombre: 'LALAMOVE', direccion: '', telefono: '' },
+  { id: 'DIDI', nombre: 'DIDI', direccion: '', telefono: '' },
+  { id: 'FEDEX', nombre: 'FEDEX', direccion: '', telefono: '' },
+  { id: 'DHL', nombre: 'DHL', direccion: '', telefono: '' },
+  { id: 'PAQUETEXPRESS', nombre: 'PAQUETEXPRESS', direccion: '', telefono: '' },
+  { id: 'TRES GUERRAS', nombre: 'TRES GUERRAS', direccion: '', telefono: '' }
+];
+
 interface LogistikaContextType {
   pedidos: Pedido[];
   recolecciones: Recoleccion[];
   choferes: ChoferConfig[];
   proveedores: ProveedorConfig[];
+  paqueterias: PaqueteriaConfig[];
   tiendas: TiendaConfig[];
   logs: LogRuta[];
   historialEntregas: HistorialEntrega[];
@@ -201,13 +211,16 @@ interface LogistikaContextType {
   actualizarPedidoLogistica: (p: { id: string; chofer: string; fecha: string; estatus: string; orden: number | ''; obs?: string }) => void;
   actualizarRecoleccionLogistica: (p: { id: string; chofer: string; fecha: string; estatus: string; orden: number | ''; direccion?: string }) => void;
   guardarServicioConOrden: (p: { id: string; hoja: 'ENTREGAS' | 'RECOLECCIONES'; chofer: string; fecha: string; estatus: string; orden: number | ''; obs?: string; direccion?: string }) => { ok: boolean; msg?: string; ordenFinal?: number | '' };
+  asignarPaqueteriaPedido: (p: { ticket: string; paqueteriaNombre: string; paqueteriaCosto: number; paqueteriaGuia?: string; fechaEnvio: string; estatus: 'EN PAQUETERÍA' | 'PROGRAMADO' | 'FINALIZADO'; obs?: string }) => { ok: boolean; msg?: string };
+  finalizarPedidoOficina: (p: { ticket: string; receptor?: string; comentario?: string; origen?: 'LOGISTICA' | 'ADMIN' }) => { ok: boolean; msg?: string };
+  reportarErrorCapturaPedido: (p: { ticket: string; motivo: string; detalle?: string; origen?: 'LOGISTICA' | 'ADMIN' }) => { ok: boolean; msg?: string };
   
   obtenerSiguienteOrdenGlobal: (chofer: string, fecha: string) => number;
   moverOrden: (payload: { chofer: string; fecha: string; idActual: string; hojaActual: 'ENTREGAS' | 'RECOLECCIONES'; ordenSolicitado: number }) => { ok: boolean; ordenFinal: number };
   liberarOrden: (payload: { chofer: string; fecha: string; idActual: string; hojaActual: 'ENTREGAS' | 'RECOLECCIONES' }) => { ok: boolean };
 
   obtenerTareasChofer: (nombre: string) => Array<any>;
-  actualizarEstatusChofer: (d: { id: string; hoja: 'DB_PEDIDOS' | 'DB_RECOLECCIONES'; fila?: number; nuevoEstatus: string; chofer: string; lat: number; lng: number; receptor?: string; fotos?: string[]; comentarioChofer?: string; incidenciaMotivo?: string; incidenciaDetalle?: string }) => string | boolean;
+  actualizarEstatusChofer: (d: { id: string; hoja: 'DB_PEDIDOS' | 'DB_RECOLECCIONES'; fila?: number; nuevoEstatus: string; chofer: string; lat: number; lng: number; receptor?: string; fotos?: string[]; comentarioChofer?: string; satisfaccion?: 'ENOJADO' | 'NORMAL' | 'ALEGRE'; comentarioCliente?: string; firmaCliente?: string; incidenciaMotivo?: string; incidenciaDetalle?: string }) => string | boolean;
   subirFotoDrive: (idPedido: string, base64Data: string | string[]) => string;
   obtenerEtaParaTicket: (chofer: string, idTicket: string, targetDate: string, startingNow?: boolean) => string;
   
@@ -221,6 +234,9 @@ interface LogistikaContextType {
   agregarProveedor: (data: ProveedorConfig) => void;
   editarProveedor: (filaIdx: number, data: ProveedorConfig) => void;
   eliminarProveedor: (filaIdx: number) => void;
+
+  guardarPaqueteria: (data: { id?: string; nombre: string; direccion: string; telefono: string }, previousId?: string) => Promise<{ success: boolean; error?: string }>;
+  eliminarPaqueteria: (id: string) => Promise<{ success: boolean; error?: string }>;
 
   agregarTienda: (data: TiendaConfig) => void;
   editarTienda: (filaIdx: number, data: TiendaConfig) => void;
@@ -386,6 +402,7 @@ export const LogistikaProvider: React.FC<{ children: React.ReactNode }> = ({ chi
   const [recolecciones, setRecolecciones] = useState<Recoleccion[]>([]);
   const [choferes, setChoferes] = useState<ChoferConfig[]>([]);
   const [proveedores, setProveedores] = useState<ProveedorConfig[]>([]);
+  const [paqueterias, setPaqueterias] = useState<PaqueteriaConfig[]>([]);
   const [tiendas, setTiendas] = useState<TiendaConfig[]>([]);
   const [logs, setLogs] = useState<LogRuta[]>([]);
   const [historialEntregas, setHistorialEntregas] = useState<HistorialEntrega[]>([]);
@@ -594,6 +611,13 @@ export const LogistikaProvider: React.FC<{ children: React.ReactNode }> = ({ chi
       setCargasGasolina(list);
     }, (err) => handleFirestoreError(err, OperationType.LIST, 'cargas_gasolina'));
 
+    const unsubPaqueterias = onSnapshot(collection(db, 'paqueterias'), (snap) => {
+      const list: PaqueteriaConfig[] = [];
+      snap.forEach(d => list.push({ ...d.data() as PaqueteriaConfig, id: d.id }));
+      list.sort((a, b) => (a.nombre || '').localeCompare(b.nombre || ''));
+      setPaqueterias(list);
+    }, (err) => handleFirestoreError(err, OperationType.LIST, 'paqueterias'));
+
     return () => {
       unsubPedidos();
       unsubRecs();
@@ -607,6 +631,7 @@ export const LogistikaProvider: React.FC<{ children: React.ReactNode }> = ({ chi
       unsubUnidades();
       unsubMantenimientos();
       unsubGasolina();
+      unsubPaqueterias();
     };
   }, []);
 
@@ -616,40 +641,46 @@ export const LogistikaProvider: React.FC<{ children: React.ReactNode }> = ({ chi
       try {
         const lockRef = doc(db, 'system_config', 'seeding');
         const lockSnap = await getDoc(lockRef);
-        
-        // If we already seeded this database successfully in the past, DO NOT seed anything again.
-        // This is crucial when the user intentionally clears orders for a new day.
-        if (lockSnap.exists() && lockSnap.data()?.seeded === true) {
-          console.log('[BOOT] Database is already initialized. Seeding step skipped.');
-          return;
-        }
 
-        const seedConfig = [
-          { name: 'pedidos', mock: initialPedidosMock, key: 'ticket' },
-          { name: 'recolecciones', mock: initialRecsMock, key: 'id' },
-          { name: 'choferes', mock: initialChoferesMock, key: 'id' },
-          { name: 'proveedores', mock: initialProveedoresMock, key: 'nombre' },
-          { name: 'tiendas', mock: initialTiendasMock, key: 'nombre' },
-          { name: 'unidades', mock: initialUnidadesMock, key: 'id' }
-        ];
+        if (!(lockSnap.exists() && lockSnap.data()?.seeded === true)) {
+          const seedConfig = [
+            { name: 'pedidos', mock: initialPedidosMock, key: 'ticket' },
+            { name: 'recolecciones', mock: initialRecsMock, key: 'id' },
+            { name: 'choferes', mock: initialChoferesMock, key: 'id' },
+            { name: 'proveedores', mock: initialProveedoresMock, key: 'nombre' },
+            { name: 'tiendas', mock: initialTiendasMock, key: 'nombre' },
+            { name: 'unidades', mock: initialUnidadesMock, key: 'id' }
+          ];
 
-        let seededAny = false;
-        for (const target of seedConfig) {
-          const colRef = collection(db, target.name);
-          const snap = await getDocs(colRef);
-          if (snap.empty) {
-            console.log(`[BOOT] Seeding Firestore collection "${target.name}" with default mock values.`);
-            seededAny = true;
-            for (const item of target.mock) {
-              const docId = String((item as any)[target.key]).toUpperCase().trim().replace(/\//g, '-');
-              await setDoc(doc(db, target.name, docId), item);
+          for (const target of seedConfig) {
+            const colRef = collection(db, target.name);
+            const snap = await getDocs(colRef);
+            if (snap.empty) {
+              console.log(`[BOOT] Seeding Firestore collection "${target.name}" with default mock values.`);
+              for (const item of target.mock) {
+                const docId = String((item as any)[target.key]).toUpperCase().trim().replace(/\//g, '-');
+                await setDoc(doc(db, target.name, docId), item);
+              }
             }
           }
+
+          await setDoc(lockRef, { seeded: true, timestamp: new Date().toISOString() });
+          console.log('[BOOT] Database initialization marked as completed in Firestore.');
         }
 
-        // Set the permanent initialization lock so it never seeds again
-        await setDoc(lockRef, { seeded: true, timestamp: new Date().toISOString() });
-        console.log('[BOOT] Database initialization marked as completed in Firestore.');
+        // Dedicated one-time bootstrap for paqueterias catalog (independent of main seeding lock)
+        const paqLockRef = doc(db, 'system_config', 'seeding_paqueterias');
+        const paqLockSnap = await getDoc(paqLockRef);
+        if (!paqLockSnap.exists()) {
+          const paqColSnap = await getDocs(collection(db, 'paqueterias'));
+          if (paqColSnap.empty) {
+            for (const item of initialPaqueteriasMock) {
+              const docId = item.id.toUpperCase().trim().replace(/\//g, '-');
+              await setDoc(doc(db, 'paqueterias', docId), item);
+            }
+          }
+          await setDoc(paqLockRef, { seeded: true, timestamp: new Date().toISOString() });
+        }
       } catch (err) {
         console.warn('Seeding execution bypassed or failed: ', err);
       }
@@ -724,8 +755,10 @@ export const LogistikaProvider: React.FC<{ children: React.ReactNode }> = ({ chi
         const docRef = doc(db, 'pedidos', ticketNuevo);
         getDoc(docRef).then(snap => {
           if (snap.exists()) {
+            const prevData = snap.data() as Pedido;
+            const estabaEnCorreccion = String(prevData.estatus || '').toUpperCase() === 'CORREGIR DATOS';
             const updateObj: any = {
-              ...snap.data(),
+              ...prevData,
               cliente: (datos.cliente || '').toUpperCase().trim(),
               tel: datos.tel || '',
               dir: dirFinal,
@@ -735,10 +768,14 @@ export const LogistikaProvider: React.FC<{ children: React.ReactNode }> = ({ chi
               lat: latitude,
               lng: longitude
             };
+            if (estabaEnCorreccion) {
+              updateObj.estatus = 'RECARGADO';
+              updateObj.errorCapturaCorregidoFecha = getMexicoCityDateTimeStr();
+            }
             if (datos.captura) {
               updateObj.captura = datos.captura;
             }
-            setDoc(docRef, updateObj).catch(e => handleFirestoreError(e, OperationType.WRITE, `pedidos/${ticketNuevo}`));
+            setDoc(docRef, cleanPayload(updateObj)).catch(e => handleFirestoreError(e, OperationType.WRITE, `pedidos/${ticketNuevo}`));
           }
         });
       } else {
@@ -1130,6 +1167,10 @@ export const LogistikaProvider: React.FC<{ children: React.ReactNode }> = ({ chi
       if (p.hoja === 'ENTREGAS') {
         updatedPedidos[targetPedIdx] = {
           ...updatedPedidos[targetPedIdx],
+          tipoEnvio: 'CHOFER',
+          paqueteriaNombre: '',
+          paqueteriaCosto: 0,
+          paqueteriaGuia: '',
           chofer: p.chofer,
           dateenv: p.fecha,
           estatus: p.estatus as any,
@@ -1311,7 +1352,11 @@ export const LogistikaProvider: React.FC<{ children: React.ReactNode }> = ({ chi
           orig.chofer !== x.chofer || 
           orig.dateenv !== x.dateenv || 
           orig.estatus !== x.estatus || 
-          orig.obsLogistica !== x.obsLogistica;
+          orig.obsLogistica !== x.obsLogistica ||
+          orig.tipoEnvio !== x.tipoEnvio ||
+          orig.paqueteriaNombre !== x.paqueteriaNombre ||
+          orig.paqueteriaCosto !== x.paqueteriaCosto ||
+          orig.paqueteriaGuia !== x.paqueteriaGuia;
         
         if (hasChanges) {
           batch.set(doc(db, 'pedidos', x.ticket), x);
@@ -1349,6 +1394,279 @@ export const LogistikaProvider: React.FC<{ children: React.ReactNode }> = ({ chi
     }
   };
 
+  const asignarPaqueteriaPedido = (p: {
+    ticket: string;
+    paqueteriaNombre: string;
+    paqueteriaCosto: number;
+    paqueteriaGuia?: string;
+    fechaEnvio: string;
+    estatus: 'EN PAQUETERÍA' | 'PROGRAMADO' | 'FINALIZADO';
+    obs?: string;
+  }): { ok: boolean; msg?: string } => {
+    try {
+      const updatedPedidos = [...pedidos];
+      const updatedRecs = [...recolecciones];
+      const idx = updatedPedidos.findIndex(x => x.ticket.toUpperCase() === p.ticket.trim().toUpperCase());
+      if (idx === -1) {
+        return { ok: false, msg: 'No se encontró el pedido en el listado activo.' };
+      }
+
+      const viejo = updatedPedidos[idx];
+      const wasProgrammedDriver = String(viejo.estatus || '').toUpperCase() === 'PROGRAMADO' && Boolean((viejo.chofer || '').trim());
+      const nowStr = getMexicoCityDateTimeStr();
+
+      updatedPedidos[idx] = {
+        ...viejo,
+        tipoEnvio: 'PAQUETERIA',
+        paqueteriaNombre: p.paqueteriaNombre.toUpperCase().trim(),
+        paqueteriaCosto: Number(p.paqueteriaCosto) || 0,
+        paqueteriaGuia: (p.paqueteriaGuia || '').toUpperCase().trim(),
+        chofer: '',
+        orden: null,
+        dateenv: p.fechaEnvio,
+        estatus: p.estatus,
+        obsLogistica: p.obs !== undefined ? p.obs : (viejo.obsLogistica || ''),
+        fechaFinalizado: p.estatus === 'FINALIZADO' ? (viejo.fechaFinalizado || nowStr) : ''
+      };
+
+      // If this pedido previously occupied a programmed driver stop, compact remaining stops
+      if (wasProgrammedDriver) {
+        const oldChoferKey = (viejo.chofer || '').trim().toUpperCase();
+        const oldTargetDate = normalizarFecha(viejo.dateenv || '');
+        const oldGroupItems: Array<{ id: string; hoja: 'ENTREGAS' | 'RECOLECCIONES'; ordenActual: number | null }> = [];
+
+        updatedPedidos.forEach(x => {
+          if (x.ticket !== viejo.ticket &&
+              String(x.chofer || '').trim().toUpperCase() === oldChoferKey &&
+              normalizarFecha(x.dateenv || '') === oldTargetDate &&
+              String(x.estatus).toUpperCase() === 'PROGRAMADO') {
+            oldGroupItems.push({ id: x.ticket, hoja: 'ENTREGAS', ordenActual: x.orden ?? null });
+          }
+        });
+        updatedRecs.forEach(x => {
+          const rDate = x.fechaReal || x.fechaDisponible || '';
+          if (String(x.chofer || '').trim().toUpperCase() === oldChoferKey &&
+              normalizarFecha(rDate) === oldTargetDate &&
+              String(x.estatus).toUpperCase() === 'PROGRAMADO') {
+            oldGroupItems.push({ id: x.id, hoja: 'RECOLECCIONES', ordenActual: x.orden ?? null });
+          }
+        });
+
+        oldGroupItems.sort((a, b) => {
+          if (a.ordenActual === null) return 1;
+          if (b.ordenActual === null) return -1;
+          return a.ordenActual - b.ordenActual;
+        });
+
+        oldGroupItems.forEach((x, index) => {
+          const nuevoSec = index + 1;
+          if (x.hoja === 'ENTREGAS') {
+            const pIdx = updatedPedidos.findIndex(item => item.ticket === x.id);
+            if (pIdx >= 0) updatedPedidos[pIdx] = { ...updatedPedidos[pIdx], orden: nuevoSec };
+          } else {
+            const rIdx = updatedRecs.findIndex(item => item.id === x.id);
+            if (rIdx >= 0) updatedRecs[rIdx] = { ...updatedRecs[rIdx], orden: nuevoSec };
+          }
+        });
+      }
+
+      setPedidos(updatedPedidos);
+      setRecolecciones(updatedRecs);
+      syncListsToFirestore(updatedPedidos, updatedRecs);
+      // Ensure full carrier fields on target pedido are persisted even if syncListsToFirestore only diffs subset
+      setDoc(doc(db, 'pedidos', updatedPedidos[idx].ticket), cleanPayload(updatedPedidos[idx]))
+        .catch(e => handleFirestoreError(e, OperationType.WRITE, `pedidos/${updatedPedidos[idx].ticket}`));
+
+      return { ok: true };
+    } catch (e: any) {
+      return { ok: false, msg: e?.message || 'Error al asignar paquetería.' };
+    }
+  };
+
+  const finalizarPedidoOficina = (p: {
+    ticket: string;
+    receptor?: string;
+    comentario?: string;
+    origen?: 'LOGISTICA' | 'ADMIN';
+  }): { ok: boolean; msg?: string } => {
+    try {
+      const updatedPedidos = [...pedidos];
+      const updatedRecs = [...recolecciones];
+      const idx = updatedPedidos.findIndex(x => x.ticket.toUpperCase() === p.ticket.trim().toUpperCase());
+      if (idx === -1) {
+        return { ok: false, msg: 'No se encontró el pedido a finalizar.' };
+      }
+
+      const viejo = updatedPedidos[idx];
+      const wasProgrammedDriver = String(viejo.estatus || '').toUpperCase() === 'PROGRAMADO' && Boolean((viejo.chofer || '').trim());
+      const ahora = getMexicoCityDateTimeStr();
+      const receptorFinal = (p.receptor || '').trim()
+        ? p.receptor!.trim().toUpperCase()
+        : (viejo.receptor || 'CONFIRMADO EN OFICINA');
+      const comentarioNota = (p.comentario || '').trim();
+      const comentarioFinal = comentarioNota
+        ? `${comentarioNota} [Finalizado en ${p.origen || 'OFICINA'}]`
+        : (viejo.comentarioChofer || `Finalizado desde ${p.origen || 'OFICINA'}`);
+
+      updatedPedidos[idx] = {
+        ...viejo,
+        estatus: 'FINALIZADO',
+        orden: null,
+        fechaFinalizado: ahora,
+        receptor: receptorFinal,
+        comentarioChofer: comentarioFinal
+      };
+
+      if (wasProgrammedDriver) {
+        const oldChoferKey = (viejo.chofer || '').trim().toUpperCase();
+        const oldTargetDate = normalizarFecha(viejo.dateenv || '');
+        const oldGroupItems: Array<{ id: string; hoja: 'ENTREGAS' | 'RECOLECCIONES'; ordenActual: number | null }> = [];
+
+        updatedPedidos.forEach(x => {
+          if (x.ticket !== viejo.ticket &&
+              String(x.chofer || '').trim().toUpperCase() === oldChoferKey &&
+              normalizarFecha(x.dateenv || '') === oldTargetDate &&
+              String(x.estatus).toUpperCase() === 'PROGRAMADO') {
+            oldGroupItems.push({ id: x.ticket, hoja: 'ENTREGAS', ordenActual: x.orden ?? null });
+          }
+        });
+        updatedRecs.forEach(x => {
+          const rDate = x.fechaReal || x.fechaDisponible || '';
+          if (String(x.chofer || '').trim().toUpperCase() === oldChoferKey &&
+              normalizarFecha(rDate) === oldTargetDate &&
+              String(x.estatus).toUpperCase() === 'PROGRAMADO') {
+            oldGroupItems.push({ id: x.id, hoja: 'RECOLECCIONES', ordenActual: x.orden ?? null });
+          }
+        });
+
+        oldGroupItems.sort((a, b) => {
+          if (a.ordenActual === null) return 1;
+          if (b.ordenActual === null) return -1;
+          return a.ordenActual - b.ordenActual;
+        });
+
+        oldGroupItems.forEach((x, index) => {
+          const nuevoSec = index + 1;
+          if (x.hoja === 'ENTREGAS') {
+            const pIdx = updatedPedidos.findIndex(item => item.ticket === x.id);
+            if (pIdx >= 0) updatedPedidos[pIdx] = { ...updatedPedidos[pIdx], orden: nuevoSec };
+          } else {
+            const rIdx = updatedRecs.findIndex(item => item.id === x.id);
+            if (rIdx >= 0) updatedRecs[rIdx] = { ...updatedRecs[rIdx], orden: nuevoSec };
+          }
+        });
+      }
+
+      setPedidos(updatedPedidos);
+      setRecolecciones(updatedRecs);
+      syncListsToFirestore(updatedPedidos, updatedRecs);
+
+      setDoc(doc(db, 'pedidos', updatedPedidos[idx].ticket), cleanPayload(updatedPedidos[idx]))
+        .catch(e => handleFirestoreError(e, OperationType.WRITE, `pedidos/${updatedPedidos[idx].ticket}`));
+
+      const actor = viejo.chofer || (viejo.paqueteriaNombre ? `PAQUETERÍA:${viejo.paqueteriaNombre}` : (p.origen || 'OFICINA'));
+      const logId = `${updatedPedidos[idx].ticket}_${actor}_finalizada`;
+      setDoc(doc(db, 'logs', logId), {
+        ticketId: updatedPedidos[idx].ticket,
+        chofer: actor,
+        horaFin: ahora,
+        recibio: receptorFinal
+      }).catch(e => handleFirestoreError(e, OperationType.WRITE, `logs/${logId}`));
+
+      return { ok: true };
+    } catch (e: any) {
+      return { ok: false, msg: e?.message || 'Error al finalizar pedido en oficina.' };
+    }
+  };
+
+  const reportarErrorCapturaPedido = (p: {
+    ticket: string;
+    motivo: string;
+    detalle?: string;
+    origen?: 'LOGISTICA' | 'ADMIN';
+  }): { ok: boolean; msg?: string } => {
+    try {
+      const updatedPedidos = [...pedidos];
+      const updatedRecs = [...recolecciones];
+      const idx = updatedPedidos.findIndex(x => x.ticket.toUpperCase() === p.ticket.trim().toUpperCase());
+      if (idx === -1) {
+        return { ok: false, msg: 'No se encontró el pedido.' };
+      }
+
+      const viejo = updatedPedidos[idx];
+      if (String(viejo.estatus || '').toUpperCase() === 'FINALIZADO') {
+        return { ok: false, msg: 'No se puede reportar incidencia en un pedido ya finalizado.' };
+      }
+
+      const wasProgrammedDriver = String(viejo.estatus || '').toUpperCase() === 'PROGRAMADO' && Boolean((viejo.chofer || '').trim());
+      const ahora = getMexicoCityDateTimeStr();
+
+      updatedPedidos[idx] = {
+        ...viejo,
+        estatus: 'CORREGIR DATOS',
+        chofer: '',
+        orden: null,
+        dateenv: '',
+        tipoEnvio: 'CHOFER',
+        errorCapturaMotivo: (p.motivo || 'Datos incorrectos').trim(),
+        errorCapturaDetalle: (p.detalle || '').trim(),
+        errorCapturaFecha: ahora,
+        errorCapturaReportadoPor: p.origen || 'LOGISTICA',
+        errorCapturaCorregidoFecha: ''
+      };
+
+      if (wasProgrammedDriver) {
+        const oldChoferKey = (viejo.chofer || '').trim().toUpperCase();
+        const oldTargetDate = normalizarFecha(viejo.dateenv || '');
+        const oldGroupItems: Array<{ id: string; hoja: 'ENTREGAS' | 'RECOLECCIONES'; ordenActual: number | null }> = [];
+
+        updatedPedidos.forEach(x => {
+          if (x.ticket !== viejo.ticket &&
+              String(x.chofer || '').trim().toUpperCase() === oldChoferKey &&
+              normalizarFecha(x.dateenv || '') === oldTargetDate &&
+              String(x.estatus).toUpperCase() === 'PROGRAMADO') {
+            oldGroupItems.push({ id: x.ticket, hoja: 'ENTREGAS', ordenActual: x.orden ?? null });
+          }
+        });
+        updatedRecs.forEach(x => {
+          const rDate = x.fechaReal || x.fechaDisponible || '';
+          if (String(x.chofer || '').trim().toUpperCase() === oldChoferKey &&
+              normalizarFecha(rDate) === oldTargetDate &&
+              String(x.estatus).toUpperCase() === 'PROGRAMADO') {
+            oldGroupItems.push({ id: x.id, hoja: 'RECOLECCIONES', ordenActual: x.orden ?? null });
+          }
+        });
+
+        oldGroupItems.sort((a, b) => {
+          if (a.ordenActual === null) return 1;
+          if (b.ordenActual === null) return -1;
+          return a.ordenActual - b.ordenActual;
+        });
+
+        oldGroupItems.forEach((x, index) => {
+          const nuevoSec = index + 1;
+          if (x.hoja === 'ENTREGAS') {
+            const pIdx = updatedPedidos.findIndex(item => item.ticket === x.id);
+            if (pIdx >= 0) updatedPedidos[pIdx] = { ...updatedPedidos[pIdx], orden: nuevoSec };
+          } else {
+            const rIdx = updatedRecs.findIndex(item => item.id === x.id);
+            if (rIdx >= 0) updatedRecs[rIdx] = { ...updatedRecs[rIdx], orden: nuevoSec };
+          }
+        });
+      }
+
+      setPedidos(updatedPedidos);
+      setRecolecciones(updatedRecs);
+      syncListsToFirestore(updatedPedidos, updatedRecs);
+      setDoc(doc(db, 'pedidos', updatedPedidos[idx].ticket), cleanPayload(updatedPedidos[idx]))
+        .catch(e => handleFirestoreError(e, OperationType.WRITE, `pedidos/${updatedPedidos[idx].ticket}`));
+
+      return { ok: true };
+    } catch (e: any) {
+      return { ok: false, msg: e?.message || 'Error al reportar incidencia de captura.' };
+    }
+  };
+
   const obtenerTareasChofer = (nombre: string): Array<any> => {
     const res: any[] = [];
     const nombreB = nombre.trim().toLowerCase();
@@ -1357,6 +1675,7 @@ export const LogistikaProvider: React.FC<{ children: React.ReactNode }> = ({ chi
     const todayStr = getMexicoCityDateStr();
 
     pedidos.forEach(p => {
+      if (p.tipoEnvio === 'PAQUETERIA') return;
       const choferP = (p.chofer || '').trim().toLowerCase();
       
       // Look for latest offline queue entry for this ticket
@@ -1367,13 +1686,13 @@ export const LogistikaProvider: React.FC<{ children: React.ReactNode }> = ({ chi
 
       // A task belongs to the driver if:
       // 1. Same driver assigned
-      // 2. Not finalizado
+      // 2. Not finalizado, incidence, or carrier
       // 3. Either scheduled for today OR already in active transit (EN RUTA / CARGADO / PROGRAMADO)
       const fechaNorm = normalizarFecha(p.dateenv || '');
       const esFechaHoy = fechaNorm === todayStr;
       const esActivoTransito = (estatusP === 'EN RUTA' || estatusP === 'CARGADO' || (estatusP === 'PROGRAMADO' && (!fechaNorm || fechaNorm <= todayStr)));
 
-      if (choferP === nombreB && estatusP !== 'FINALIZADO' && estatusP !== 'REPROGRAMAR POR INCIDENCIA' && (esFechaHoy || esActivoTransito)) {
+      if (choferP === nombreB && estatusP !== 'FINALIZADO' && estatusP !== 'REPROGRAMAR POR INCIDENCIA' && estatusP !== 'CORREGIR DATOS' && estatusP !== 'RECARGADO' && estatusP !== 'EN PAQUETERÍA' && (esFechaHoy || esActivoTransito)) {
         res.push({
           id: p.ticket,
           tienda: p.tienda,
@@ -1425,7 +1744,7 @@ export const LogistikaProvider: React.FC<{ children: React.ReactNode }> = ({ chi
     return res.sort((a, b) => a.orden - b.orden);
   };
 
-  const actualizarEstatusChofer = (d: { id: string; hoja: 'DB_PEDIDOS' | 'DB_RECOLECCIONES'; nuevoEstatus: string; chofer: string; lat: number; lng: number; receptor?: string; fotos?: string[]; comentarioChofer?: string; incidenciaMotivo?: string; incidenciaDetalle?: string }): string | boolean => {
+  const actualizarEstatusChofer = (d: { id: string; hoja: 'DB_PEDIDOS' | 'DB_RECOLECCIONES'; nuevoEstatus: string; chofer: string; lat: number; lng: number; receptor?: string; fotos?: string[]; comentarioChofer?: string; satisfaccion?: 'ENOJADO' | 'NORMAL' | 'ALEGRE'; comentarioCliente?: string; firmaCliente?: string; incidenciaMotivo?: string; incidenciaDetalle?: string }): string | boolean => {
     try {
       const ahora = getMexicoCityDateTimeStr();
       const nuevoEstUpper = d.nuevoEstatus.toUpperCase();
@@ -1442,6 +1761,15 @@ export const LogistikaProvider: React.FC<{ children: React.ReactNode }> = ({ chi
             };
             if (nuevoEstUpper === 'FINALIZADO') {
               updateObj.fechaFinalizado = ahora;
+              if (d.satisfaccion) {
+                updateObj.satisfaccion = d.satisfaccion;
+              }
+              if (d.comentarioCliente && d.comentarioCliente.trim() !== '') {
+                updateObj.comentarioCliente = d.comentarioCliente.trim();
+              }
+              if (d.firmaCliente && d.firmaCliente.trim() !== '') {
+                updateObj.firmaCliente = d.firmaCliente;
+              }
             }
             if (nuevoEstUpper === 'REPROGRAMAR POR INCIDENCIA') {
               updateObj.orden = null;
@@ -1460,7 +1788,7 @@ export const LogistikaProvider: React.FC<{ children: React.ReactNode }> = ({ chi
             if (d.comentarioChofer && d.comentarioChofer.trim() !== '') {
               updateObj.comentarioChofer = d.comentarioChofer.trim();
             }
-            setDoc(docRef, updateObj).catch(e => handleFirestoreError(e, OperationType.WRITE, `pedidos/${d.id}`));
+            setDoc(docRef, cleanPayload(updateObj)).catch(e => handleFirestoreError(e, OperationType.WRITE, `pedidos/${d.id}`));
           }
         });
       } else {
@@ -1835,7 +2163,7 @@ export const LogistikaProvider: React.FC<{ children: React.ReactNode }> = ({ chi
 
     // Active deliveries
     pedidos.forEach(p => {
-      if (p.chofer?.trim().toUpperCase() === choferKey && normalizarFecha(p.dateenv || '') === targetDate && p.estatus !== 'REPROGRAMAR POR INCIDENCIA') {
+      if (p.tipoEnvio !== 'PAQUETERIA' && p.estatus !== 'EN PAQUETERÍA' && p.estatus !== 'CORREGIR DATOS' && p.estatus !== 'RECARGADO' && p.chofer?.trim().toUpperCase() === choferKey && normalizarFecha(p.dateenv || '') === targetDate && p.estatus !== 'REPROGRAMAR POR INCIDENCIA') {
         rutaUnificada.push({
           id: p.ticket,
           tipo: 'ENTREGA',
@@ -2036,6 +2364,51 @@ export const LogistikaProvider: React.FC<{ children: React.ReactNode }> = ({ chi
     }
   };
 
+  const guardarPaqueteria = async (
+    data: { id?: string; nombre: string; direccion: string; telefono: string },
+    previousId?: string
+  ): Promise<{ success: boolean; error?: string }> => {
+    try {
+      const nombreClean = data.nombre.toUpperCase().trim();
+      if (!nombreClean) {
+        return { success: false, error: 'El nombre de la paquetería es obligatorio.' };
+      }
+      const newId = nombreClean.replace(/\//g, '-');
+      const prevIdClean = previousId ? previousId.toUpperCase().trim().replace(/\//g, '-') : newId;
+
+      if (prevIdClean !== newId) {
+        const duplicate = paqueterias.some(p => p.id.toUpperCase().trim() === newId);
+        if (duplicate) {
+          return { success: false, error: `Ya existe una paquetería registrada como "${nombreClean}".` };
+        }
+        await deleteDoc(doc(db, 'paqueterias', prevIdClean));
+      }
+
+      const payload: PaqueteriaConfig = {
+        id: newId,
+        nombre: nombreClean,
+        direccion: (data.direccion || '').toUpperCase().trim(),
+        telefono: (data.telefono || '').trim()
+      };
+      await setDoc(doc(db, 'paqueterias', newId), payload);
+      return { success: true };
+    } catch (err: any) {
+      handleFirestoreError(err, OperationType.WRITE, `paqueterias/${data.nombre}`);
+      return { success: false, error: err?.message || 'Error al guardar paquetería.' };
+    }
+  };
+
+  const eliminarPaqueteria = async (id: string): Promise<{ success: boolean; error?: string }> => {
+    try {
+      const docId = id.toUpperCase().trim().replace(/\//g, '-');
+      await deleteDoc(doc(db, 'paqueterias', docId));
+      return { success: true };
+    } catch (err: any) {
+      handleFirestoreError(err, OperationType.DELETE, `paqueterias/${id}`);
+      return { success: false, error: err?.message || 'Error al eliminar paquetería.' };
+    }
+  };
+
   const agregarTienda = (data: TiendaConfig) => {
     const docId = data.nombre.toUpperCase().trim().replace(/\//g, '-');
     setDoc(doc(db, 'tiendas', docId), {
@@ -2107,8 +2480,10 @@ export const LogistikaProvider: React.FC<{ children: React.ReactNode }> = ({ chi
       const docRef = doc(db, 'pedidos', ticketUpper);
       getDoc(docRef).then(snap => {
         if (snap.exists()) {
-          setDoc(docRef, {
-            ...snap.data(),
+          const prevData = snap.data() as Pedido;
+          const estabaEnCorreccion = String(prevData.estatus || '').toUpperCase() === 'CORREGIR DATOS';
+          const updateObj: any = {
+            ...prevData,
             cliente: data.cliente.toUpperCase(),
             tel: data.tel,
             dir: dirFinal,
@@ -2117,7 +2492,12 @@ export const LogistikaProvider: React.FC<{ children: React.ReactNode }> = ({ chi
             obs: data.obs.toUpperCase(),
             lat: latitude,
             lng: longitude
-          }).catch(e => handleFirestoreError(e, OperationType.WRITE, `pedidos/${ticketUpper}`));
+          };
+          if (estabaEnCorreccion) {
+            updateObj.estatus = 'RECARGADO';
+            updateObj.errorCapturaCorregidoFecha = getMexicoCityDateTimeStr();
+          }
+          setDoc(docRef, cleanPayload(updateObj)).catch(e => handleFirestoreError(e, OperationType.WRITE, `pedidos/${ticketUpper}`));
         }
       });
       return { success: true };
@@ -2209,6 +2589,9 @@ export const LogistikaProvider: React.FC<{ children: React.ReactNode }> = ({ chi
         receptor: item.receptor,
         fotos: item.fotos,
         comentarioChofer: item.comentarioChofer,
+        satisfaccion: item.satisfaccion,
+        comentarioCliente: item.comentarioCliente,
+        firmaCliente: item.firmaCliente,
         incidenciaMotivo: item.incidenciaMotivo,
         incidenciaDetalle: item.incidenciaDetalle
       });
@@ -2235,6 +2618,7 @@ export const LogistikaProvider: React.FC<{ children: React.ReactNode }> = ({ chi
         case 'DB_RECOLECCIONES': colName = 'recolecciones'; keyField = 'id'; break;
         case 'DB_CHOFERES': colName = 'choferes'; keyField = 'id'; break;
         case 'DB_PROVEEDORES': colName = 'proveedores'; keyField = 'nombre'; break;
+        case 'DB_PAQUETERIAS': colName = 'paqueterias'; keyField = 'id'; break;
         case 'DB_TIENDAS': colName = 'tiendas'; keyField = 'nombre'; break;
         case 'DB_HIST_ENTREGAS': colName = 'historial_entregas'; keyField = 'ticket'; break;
         case 'DB_HIST_RECOLECCIONES': colName = 'historial_recolecciones'; keyField = 'id'; break;
@@ -2477,6 +2861,7 @@ export const LogistikaProvider: React.FC<{ children: React.ReactNode }> = ({ chi
       recolecciones,
       choferes,
       proveedores,
+      paqueterias,
       tiendas,
       logs,
       historialEntregas,
@@ -2502,6 +2887,9 @@ export const LogistikaProvider: React.FC<{ children: React.ReactNode }> = ({ chi
       actualizarPedidoLogistica,
       actualizarRecoleccionLogistica,
       guardarServicioConOrden,
+      asignarPaqueteriaPedido,
+      finalizarPedidoOficina,
+      reportarErrorCapturaPedido,
       
       obtenerSiguienteOrdenGlobal,
       moverOrden,
@@ -2521,6 +2909,8 @@ export const LogistikaProvider: React.FC<{ children: React.ReactNode }> = ({ chi
       agregarProveedor,
       editarProveedor,
       eliminarProveedor,
+      guardarPaqueteria,
+      eliminarPaqueteria,
       agregarTienda,
       editarTienda,
       eliminarTienda,
