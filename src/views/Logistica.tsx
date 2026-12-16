@@ -4,6 +4,7 @@
  */
 
 import React, { useState } from 'react';
+import { createPortal } from 'react-dom';
 import { useLogistika, formatedDisplayDate, formatedDisplayDateTime, normalizarFecha } from '../context/LogistikaContext';
 import { Pedido, Recoleccion, ChoferConfig, ProveedorConfig, PaqueteriaConfig, TiendaConfig, UnidadConfig } from '../types';
 import { Truck, MapPin, Search, Plus, Settings, Eye, Clock, Calendar, CheckCircle2, ChevronRight, X, Edit2, Trash2, Camera, FileText, Fuel, DollarSign, AlertTriangle, Package, Phone } from 'lucide-react';
@@ -26,6 +27,7 @@ export const Logistica: React.FC = () => {
     guardarServicioConOrden,
     asignarPaqueteriaPedido,
     finalizarPedidoOficina,
+    finalizarRecoleccionOficina,
     reportarErrorCapturaPedido,
     obtenerSiguienteOrdenGlobal,
     crearNuevaRecoleccion,
@@ -209,7 +211,8 @@ export const Logistica: React.FC = () => {
         Swal.fire({ icon: 'warning', title: 'Falta fecha', text: 'Indique la fecha de envío por paquetería.', background: '#0d1b2a', color: '#fff' });
         return;
       }
-      const costoNum = editPaqueteriaCosto.trim() === '' ? NaN : Number(editPaqueteriaCosto);
+      const costoClean = editPaqueteriaCosto.replace(/,/g, '.').trim();
+      const costoNum = costoClean === '' ? NaN : Number(costoClean);
       if (isNaN(costoNum) || costoNum < 0) {
         Swal.fire({ icon: 'warning', title: 'Costo inválido', text: 'Ingrese el costo del envío en MXN (puede ser 0 si no aplica).', background: '#0d1b2a', color: '#fff' });
         return;
@@ -319,6 +322,59 @@ export const Logistica: React.FC = () => {
             icon: 'success',
             title: 'Pedido Finalizado',
             text: `Ticket #${p.ticket} marcado como FINALIZADO desde Logística.`,
+            timer: 1600,
+            showConfirmButton: false,
+            background: '#0d1b2a',
+            color: '#fff'
+          });
+        } else {
+          Swal.fire({ icon: 'error', title: 'Error', text: res.msg || 'No se pudo finalizar.', background: '#0d1b2a', color: '#fff' });
+        }
+      }
+    });
+  };
+
+  const handleFinalizarRecoleccionOficina = (r: Recoleccion) => {
+    const esc = (str: string) =>
+      str.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;');
+    Swal.fire({
+      title: `Finalizar Recolección ${esc(r.id)}`,
+      html: `
+        <div class="text-left space-y-3 text-xs">
+          <p class="text-slate-300">
+            Proveedor: <strong class="text-white">${esc(r.proveedor)}</strong>
+            ${r.chofer ? `<br/>Chofer: <strong class="text-teal-300">${esc(r.chofer)}</strong>` : ''}
+            <br/>Material: <span class="text-slate-200">${esc(r.material)}</span>
+          </p>
+          <div>
+            <label class="block text-[10px] font-bold uppercase tracking-wider text-slate-400 mb-1">Nota de cierre en oficina (Opcional)</label>
+            <textarea id="swal-rec-nota" rows="2" class="w-full bg-slate-900 border border-slate-700 rounded-lg p-2.5 text-slate-100 text-xs" placeholder="Ej: Material recibido en bodega / confirmado con proveedor..."></textarea>
+          </div>
+        </div>
+      `,
+      showCancelButton: true,
+      confirmButtonText: 'Confirmar Finalizado',
+      cancelButtonText: 'Cancelar',
+      confirmButtonColor: '#059669',
+      cancelButtonColor: '#475569',
+      background: '#0d1b2a',
+      color: '#fff',
+      preConfirm: () => {
+        const nota = (document.getElementById('swal-rec-nota') as HTMLTextAreaElement)?.value || '';
+        return { nota };
+      }
+    }).then((result) => {
+      if (result.isConfirmed && result.value) {
+        const res = finalizarRecoleccionOficina({
+          id: r.id,
+          comentario: result.value.nota,
+          origen: 'LOGISTICA'
+        });
+        if (res.ok) {
+          Swal.fire({
+            icon: 'success',
+            title: 'Recolección Finalizada',
+            text: `Folio ${r.id} marcado como FINALIZADO desde Logística.`,
             timer: 1600,
             showConfirmButton: false,
             background: '#0d1b2a',
@@ -1324,22 +1380,46 @@ export const Logistica: React.FC = () => {
                       </div>
                     </div>
 
-                    {r.comentarioChofer && (
-                      <div className="bg-emerald-950/20 border border-emerald-900/30 rounded-lg p-2.5 text-[11px] text-teal-300">
-                        <span className="font-bold uppercase tracking-wider text-[8px] text-slate-400 block mb-0.5">Comentarios Chofer:</span>
-                        <span className="italic leading-relaxed block bg-slate-900/40 p-1.5 rounded">{r.comentarioChofer}</span>
+                    {(r.fechaFinalizado || r.comentarioChofer) && (
+                      <div className="bg-emerald-950/20 border border-emerald-900/30 rounded-lg p-2.5 text-[11px] space-y-1">
+                        {r.fechaFinalizado && (
+                          <div className="flex items-center gap-1 text-emerald-400 font-mono">
+                            <span className="font-bold uppercase tracking-wider text-[9px] text-slate-400 w-[90px] font-sans">Finalizado:</span>
+                            <span>{formatedDisplayDateTime(r.fechaFinalizado)}</span>
+                          </div>
+                        )}
+                        {r.comentarioChofer && (
+                          <div className={r.fechaFinalizado ? 'pt-1.5 border-t border-emerald-900/20 mt-1 text-teal-300' : 'text-teal-300'}>
+                            <span className="font-bold uppercase tracking-wider text-[8px] text-slate-400 block mb-0.5">Comentarios Cierre:</span>
+                            <span className="italic leading-relaxed block bg-slate-900/40 p-1.5 rounded">{r.comentarioChofer}</span>
+                          </div>
+                        )}
                       </div>
                     )}
                   </div>
 
-                  <div className="flex justify-between items-center gap-2 pt-4 border-t border-slate-800 mt-4">
-                    <button 
-                      onClick={() => handleOpenRec(r)}
-                      className="bg-slate-800 hover:bg-slate-755 hover:text-white border border-slate-700 text-slate-200 font-bold px-4 py-2 rounded-lg text-xs flex items-center gap-1 cursor-pointer transition shadow"
-                    >
-                      <Settings size={12} />
-                      Asignar Chofer
-                    </button>
+                  <div className="flex justify-between items-center gap-1.5 pt-4 border-t border-slate-800 mt-4">
+                    <div className="flex items-center gap-1.5 flex-wrap">
+                      <button 
+                        onClick={() => handleOpenRec(r)}
+                        className="bg-slate-800 hover:bg-slate-755 hover:text-white border border-slate-700 text-slate-200 font-bold px-3 py-2 rounded-lg text-xs flex items-center gap-1 cursor-pointer transition shadow whitespace-nowrap"
+                      >
+                        <Settings size={12} />
+                        Asignar Chofer
+                      </button>
+
+                      {r.estatus !== 'FINALIZADO' && r.estatus !== 'RECOLECTADO' && (
+                        <button
+                          type="button"
+                          onClick={() => handleFinalizarRecoleccionOficina(r)}
+                          title="Marcar Recolección como Finalizada desde Oficina"
+                          className="bg-emerald-950/70 hover:bg-emerald-700 border border-emerald-800/80 text-emerald-300 hover:text-white font-bold px-2.5 py-2 rounded-lg text-xs flex items-center gap-1 cursor-pointer transition whitespace-nowrap"
+                        >
+                          <CheckCircle2 size={12} />
+                          Finalizar
+                        </button>
+                      )}
+                    </div>
 
                     <div className="flex gap-1 shrink-0">
                       {r.chofer && (
@@ -1434,229 +1514,239 @@ export const Logistica: React.FC = () => {
       )}
 
       {/* ASSIGNMENT DELIVERIES POPUP MODAL */}
-      {entregasModalOpen && selectedPedido && (
+      {entregasModalOpen && selectedPedido && createPortal(
         <div 
           onClick={(e) => { if (e.target === e.currentTarget) setEntregasModalOpen(false); }}
-          className="fixed inset-0 z-50 flex justify-center items-start bg-black/60 backdrop-blur-sm p-4 overflow-y-auto cursor-pointer"
+          className="fixed inset-0 z-[100] flex justify-center items-center bg-black/65 backdrop-blur-sm p-2.5 sm:p-4 cursor-pointer"
         >
-          <div className="bg-slate-900 border border-slate-800 rounded-2xl w-full max-w-md shadow-2xl my-8 cursor-default overflow-hidden flex flex-col max-h-[90vh]">
-            <div className="flex justify-between items-center p-5 border-b border-slate-800 shrink-0">
-              <h2 className="text-slate-100 font-bold text-base uppercase tracking-wider">
+          <div className="bg-slate-900 border border-slate-800 rounded-2xl w-full max-w-lg shadow-2xl cursor-default overflow-hidden flex flex-col max-h-[calc(100dvh-1.25rem)] sm:max-h-[90dvh]">
+            <div className="flex justify-between items-center gap-3 px-4 py-3.5 sm:px-5 sm:py-4 border-b border-slate-800 shrink-0">
+              <h2 className="text-slate-100 font-bold text-sm sm:text-base uppercase tracking-wider truncate min-w-0">
                 Planificar Envío: <span className="text-teal-400">#{selectedPedido.ticket}</span>
               </h2>
-              <button onClick={() => setEntregasModalOpen(false)} className="text-slate-400 hover:text-slate-200 transition">
+              <button type="button" onClick={() => setEntregasModalOpen(false)} className="text-slate-400 hover:text-slate-200 transition p-1 shrink-0 cursor-pointer">
                 <X size={20} />
               </button>
             </div>
 
-            <form onSubmit={handleEntregaSave} className="p-6 space-y-4 overflow-y-auto flex-grow">
-              {selectedPedido.incidenciaMotivo && (
-                <div className="bg-rose-950/40 border border-rose-800/70 rounded-xl p-3 text-xs space-y-1">
-                  <div className="flex items-center gap-1.5 text-rose-400 font-extrabold uppercase text-[10px] tracking-wider">
-                    <AlertTriangle size={13} /> Incidencia Previa Reportada
+            <form onSubmit={handleEntregaSave} className="flex flex-col flex-1 min-h-0">
+              <div className="p-4 sm:p-6 space-y-3.5 sm:space-y-4 overflow-y-auto flex-1 min-h-0">
+                {selectedPedido.incidenciaMotivo && (
+                  <div className="bg-rose-950/40 border border-rose-800/70 rounded-xl p-3 text-xs space-y-1 break-words">
+                    <div className="flex items-center gap-1.5 text-rose-400 font-extrabold uppercase text-[10px] tracking-wider">
+                      <AlertTriangle size={13} /> Incidencia Previa Reportada
+                    </div>
+                    <p className="text-rose-200 font-bold">{selectedPedido.incidenciaMotivo}</p>
+                    {selectedPedido.incidenciaDetalle && (
+                      <p className="text-rose-100/90 text-[11px] italic">{selectedPedido.incidenciaDetalle}</p>
+                    )}
                   </div>
-                  <p className="text-rose-200 font-bold">{selectedPedido.incidenciaMotivo}</p>
-                  {selectedPedido.incidenciaDetalle && (
-                    <p className="text-rose-100/90 text-[11px] italic">{selectedPedido.incidenciaDetalle}</p>
-                  )}
-                </div>
-              )}
+                )}
 
-              {/* Modalidad de Envío Segmented Control */}
-              <div>
-                <label className="block text-[10px] font-bold text-slate-400 uppercase tracking-widest mb-1.5">Modalidad de Envío</label>
-                <div className="grid grid-cols-2 bg-slate-950 p-1 rounded-xl border border-slate-800 gap-1">
-                  <button
-                    type="button"
-                    onClick={() => handleSwitchModalidad('CHOFER')}
-                    className={`py-2 px-3 rounded-lg text-xs font-bold uppercase tracking-wider transition flex items-center justify-center gap-1.5 cursor-pointer ${
-                      editModalidadEnvio === 'CHOFER'
-                        ? 'bg-teal-600 text-white shadow'
-                        : 'text-slate-400 hover:text-slate-200'
-                    }`}
-                  >
-                    <Truck size={13} />
-                    Flotilla Propia
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => handleSwitchModalidad('PAQUETERIA')}
-                    className={`py-2 px-3 rounded-lg text-xs font-bold uppercase tracking-wider transition flex items-center justify-center gap-1.5 cursor-pointer ${
-                      editModalidadEnvio === 'PAQUETERIA'
-                        ? 'bg-sky-600 text-white shadow'
-                        : 'text-slate-400 hover:text-slate-200'
-                    }`}
-                  >
-                    <Package size={13} />
-                    Paquetería Externa
-                  </button>
+                {/* Modalidad de Envío Segmented Control */}
+                <div>
+                  <label className="block text-[10px] font-bold text-slate-400 uppercase tracking-widest mb-1.5">Modalidad de Envío</label>
+                  <div className="grid grid-cols-2 bg-slate-950 p-1 rounded-xl border border-slate-800 gap-1">
+                    <button
+                      type="button"
+                      onClick={() => handleSwitchModalidad('CHOFER')}
+                      className={`py-2.5 px-2 sm:px-3 rounded-lg text-[11px] sm:text-xs font-bold uppercase tracking-normal sm:tracking-wider transition flex items-center justify-center gap-1.5 cursor-pointer min-w-0 text-center leading-tight ${
+                        editModalidadEnvio === 'CHOFER'
+                          ? 'bg-teal-600 text-white shadow'
+                          : 'text-slate-400 hover:text-slate-200'
+                      }`}
+                    >
+                      <Truck size={13} className="shrink-0" />
+                      <span className="truncate">Flotilla Propia</span>
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => handleSwitchModalidad('PAQUETERIA')}
+                      className={`py-2.5 px-2 sm:px-3 rounded-lg text-[11px] sm:text-xs font-bold uppercase tracking-normal sm:tracking-wider transition flex items-center justify-center gap-1.5 cursor-pointer min-w-0 text-center leading-tight ${
+                        editModalidadEnvio === 'PAQUETERIA'
+                          ? 'bg-sky-600 text-white shadow'
+                          : 'text-slate-400 hover:text-slate-200'
+                      }`}
+                    >
+                      <Package size={13} className="shrink-0" />
+                      <span className="truncate">Paquetería Externa</span>
+                    </button>
+                  </div>
+                </div>
+
+                {editModalidadEnvio === 'PAQUETERIA' ? (
+                  <>
+                    <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 sm:gap-4">
+                      <div className="min-w-0">
+                        <label className="block text-xs font-bold text-slate-400 uppercase tracking-wide mb-1.5">Empresa de Paquetería</label>
+                        <select
+                          value={editPaqueteria}
+                          onChange={(e) => setEditPaqueteria(e.target.value)}
+                          required
+                          className="w-full min-w-0 bg-slate-900 border border-slate-700 text-slate-100 rounded-lg text-base sm:text-xs p-2.5 focus:outline-none focus:border-sky-500 font-bold"
+                        >
+                          <option value="">Seleccione...</option>
+                          {paqueterias.map(pq => (
+                            <option key={pq.id} value={pq.nombre}>{pq.nombre}</option>
+                          ))}
+                          <option value="__OTRA__">Otra empresa...</option>
+                        </select>
+                      </div>
+
+                      <div className="min-w-0">
+                        <label className="block text-xs font-bold text-slate-400 uppercase tracking-wide mb-1.5">Costo del Envío ($ MXN)</label>
+                        <input
+                          type="text"
+                          inputMode="decimal"
+                          autoComplete="off"
+                          enterKeyHint="done"
+                          placeholder="Ej: 450.00"
+                          value={editPaqueteriaCosto}
+                          onChange={(e) => {
+                            const normalized = e.target.value.replace(/,/g, '.').replace(/[^0-9.]/g, '');
+                            const parts = normalized.split('.');
+                            const sanitized = parts.length > 1
+                              ? `${parts[0]}.${parts.slice(1).join('').slice(0, 2)}`
+                              : parts[0];
+                            setEditPaqueteriaCosto(sanitized);
+                          }}
+                          required
+                          className="w-full min-w-0 bg-slate-900 border border-slate-700 text-emerald-400 rounded-lg text-base sm:text-xs p-2.5 focus:outline-none focus:border-sky-500 font-mono font-bold tabular-nums"
+                        />
+                      </div>
+                    </div>
+
+                    {editPaqueteria === '__OTRA__' && (
+                      <div className="min-w-0">
+                        <label className="block text-xs font-bold text-slate-400 uppercase tracking-wide mb-1.5">Nombre de la Paquetería</label>
+                        <input
+                          type="text"
+                          placeholder="Ej: ESTAFETA, CASTORES..."
+                          value={editPaqueteriaOtra}
+                          onChange={(e) => setEditPaqueteriaOtra(e.target.value)}
+                          required
+                          className="w-full min-w-0 bg-slate-900 border border-slate-700 text-slate-100 rounded-lg text-base sm:text-xs p-2.5 focus:outline-none focus:border-sky-500 uppercase font-bold"
+                        />
+                      </div>
+                    )}
+
+                    <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 sm:gap-4">
+                      <div className="min-w-0">
+                        <label className="block text-xs font-bold text-slate-400 uppercase tracking-wide mb-1.5">Fecha Envío</label>
+                        <input
+                          type="date"
+                          value={editFechaEnvio}
+                          onChange={(e) => setEditFechaEnvio(e.target.value)}
+                          required
+                          onClick={(e) => { try { (e.currentTarget as any).showPicker?.(); } catch (err) {} }}
+                          onFocus={(e) => { try { (e.currentTarget as any).showPicker?.(); } catch (err) {} }}
+                          className="w-full min-w-0 max-w-full appearance-none bg-slate-900 border border-slate-700 text-slate-100 rounded-lg text-base sm:text-xs p-2.5 focus:outline-none focus:border-sky-500 cursor-pointer"
+                        />
+                      </div>
+
+                      <div className="min-w-0">
+                        <label className="block text-xs font-bold text-slate-400 uppercase tracking-wide mb-1.5">Estatus</label>
+                        <select
+                          value={['EN PAQUETERÍA', 'PROGRAMADO', 'FINALIZADO'].includes(editEstatusLog) ? editEstatusLog : 'EN PAQUETERÍA'}
+                          onChange={(e) => setEditEstatusLog(e.target.value)}
+                          className="w-full min-w-0 bg-slate-900 border border-slate-700 text-sky-300 rounded-lg text-base sm:text-xs p-2.5 focus:outline-none focus:border-sky-500 font-bold"
+                        >
+                          <option value="EN PAQUETERÍA">EN PAQUETERÍA</option>
+                          <option value="PROGRAMADO">PROGRAMADO</option>
+                          <option value="FINALIZADO">FINALIZADO</option>
+                        </select>
+                      </div>
+
+                      <div className="sm:col-span-2 min-w-0">
+                        <label className="block text-xs font-bold text-slate-400 uppercase tracking-wide mb-1.5">No. Guía / Rastreo</label>
+                        <input
+                          type="text"
+                          placeholder="Opcional..."
+                          value={editPaqueteriaGuia}
+                          onChange={(e) => setEditPaqueteriaGuia(e.target.value)}
+                          className="w-full min-w-0 bg-slate-900 border border-slate-700 text-sky-300 rounded-lg text-base sm:text-xs p-2.5 focus:outline-none focus:border-sky-500 font-mono uppercase"
+                        />
+                      </div>
+                    </div>
+                  </>
+                ) : (
+                  <>
+                    <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 sm:gap-4">
+                      <div className="min-w-0">
+                        <label className="block text-xs font-bold text-slate-400 uppercase tracking-wide mb-1.5">Fecha Envío</label>
+                        <input 
+                          type="date" 
+                          value={editFechaEnvio}
+                          onChange={(e) => handleEntregaChangeDriver(editChofer, e.target.value)}
+                          required
+                          onClick={(e) => { try { (e.currentTarget as any).showPicker?.(); } catch (err) {} }}
+                          onFocus={(e) => { try { (e.currentTarget as any).showPicker?.(); } catch (err) {} }}
+                          className="w-full min-w-0 max-w-full appearance-none bg-slate-900 border border-slate-700 text-slate-100 rounded-lg text-base sm:text-xs p-2.5 focus:outline-none focus:border-teal-500 cursor-pointer"
+                        />
+                      </div>
+
+                      <div className="min-w-0">
+                        <label className="block text-xs font-bold text-slate-400 uppercase tracking-wide mb-1.5">Chofer</label>
+                        <select 
+                          value={editChofer}
+                          onChange={(e) => handleEntregaChangeDriver(e.target.value)}
+                          required={editEstatusLog !== 'REVISADO' && editEstatusLog !== 'REPROGRAMAR POR INCIDENCIA'}
+                          className="w-full min-w-0 bg-slate-900 border border-slate-700 text-slate-100 rounded-lg text-base sm:text-xs p-2.5 focus:outline-none focus:border-teal-500"
+                        >
+                          <option value="">Seleccione...</option>
+                          {choferes.map(ch => (
+                            <option key={ch.id} value={ch.nombre}>{ch.nombre}</option>
+                          ))}
+                        </select>
+                      </div>
+                    </div>
+
+                    <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 sm:gap-4">
+                      <div className="min-w-0">
+                        <label className="block text-xs font-bold text-slate-400 uppercase tracking-wide mb-1.5">Estatus</label>
+                        <select 
+                          value={editEstatusLog}
+                          onChange={(e) => setEditEstatusLog(e.target.value)}
+                          required
+                          className="w-full min-w-0 bg-slate-900 border border-slate-700 text-slate-100 rounded-lg text-base sm:text-xs p-2.5 focus:outline-none focus:border-teal-500 font-bold"
+                        >
+                          <option value="REVISADO">REVISADO</option>
+                          <option value="PROGRAMADO">PROGRAMADO</option>
+                          <option value="REPROGRAMAR POR INCIDENCIA">REPROGRAMAR POR INCIDENCIA</option>
+                        </select>
+                      </div>
+
+                      <div className="min-w-0">
+                        <label className="block text-xs font-bold text-slate-400 uppercase tracking-wide mb-1.5">Secuencia Ruta</label>
+                        <select 
+                          value={editOrden}
+                          onChange={(e) => setEditOrden(e.target.value === '' ? '' : Number(e.target.value))}
+                          className="w-full min-w-0 bg-slate-900 border border-slate-700 text-amber-400 rounded-lg text-base sm:text-xs p-2.5 focus:outline-none focus:border-teal-500 font-bold"
+                        >
+                          <option value="">Definir Orden...</option>
+                          {Array.from({ length: 15 }, (_, i) => i + 1).map(n => (
+                            <option key={n} value={n}>Parada #{n}</option>
+                          ))}
+                        </select>
+                        <p className="text-[10px] text-slate-500 mt-1">Se recalcula aut. al cambiar chofer/fecha</p>
+                      </div>
+                    </div>
+                  </>
+                )}
+
+                <div className="min-w-0">
+                  <label className="block text-xs font-bold text-slate-400 uppercase tracking-wide mb-1.5">Observaciones de Logística</label>
+                  <textarea 
+                    placeholder={editModalidadEnvio === 'PAQUETERIA' ? 'Indicaciones sobre embalaje, recolección de paquetería o entrega en sucursal...' : 'Instrucciones al operador sobre maniobras, horarios de recepción...'}
+                    value={editObsLog}
+                    onChange={(e) => setEditObsLog(e.target.value)}
+                    rows={2}
+                    className="w-full min-w-0 bg-slate-900 border border-slate-700 text-slate-100 rounded-lg text-base sm:text-xs p-2.5 focus:outline-none focus:border-teal-500"
+                  />
                 </div>
               </div>
 
-              {editModalidadEnvio === 'PAQUETERIA' ? (
-                <>
-                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
-                    <div>
-                      <label className="block text-xs font-bold text-slate-400 uppercase tracking-wide mb-1.5">Empresa de Paquetería</label>
-                      <select
-                        value={editPaqueteria}
-                        onChange={(e) => setEditPaqueteria(e.target.value)}
-                        required
-                        className="w-full bg-slate-900 border border-slate-700 text-slate-100 rounded-lg text-xs p-2.5 focus:outline-none font-bold"
-                      >
-                        <option value="">Seleccione...</option>
-                        {paqueterias.map(pq => (
-                          <option key={pq.id} value={pq.nombre}>{pq.nombre}</option>
-                        ))}
-                        <option value="__OTRA__">Otra empresa...</option>
-                      </select>
-                    </div>
-
-                    <div>
-                      <label className="block text-xs font-bold text-slate-400 uppercase tracking-wide mb-1.5">Costo del Envío ($ MXN)</label>
-                      <input
-                        type="number"
-                        step="0.01"
-                        min="0"
-                        placeholder="Ej: 450.00"
-                        value={editPaqueteriaCosto}
-                        onChange={(e) => setEditPaqueteriaCosto(e.target.value)}
-                        required
-                        className="w-full bg-slate-900 border border-slate-700 text-emerald-400 rounded-lg text-xs p-2.5 focus:outline-none font-mono font-bold tabular-nums"
-                      />
-                    </div>
-                  </div>
-
-                  {editPaqueteria === '__OTRA__' && (
-                    <div>
-                      <label className="block text-xs font-bold text-slate-400 uppercase tracking-wide mb-1.5">Nombre de la Paquetería</label>
-                      <input
-                        type="text"
-                        placeholder="Ej: ESTAFETA, CASTORES..."
-                        value={editPaqueteriaOtra}
-                        onChange={(e) => setEditPaqueteriaOtra(e.target.value)}
-                        required
-                        className="w-full bg-slate-900 border border-slate-700 text-slate-100 rounded-lg text-xs p-2.5 focus:outline-none uppercase font-bold"
-                      />
-                    </div>
-                  )}
-
-                  <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
-                    <div>
-                      <label className="block text-xs font-bold text-slate-400 uppercase tracking-wide mb-1.5">Fecha Envío</label>
-                      <input
-                        type="date"
-                        value={editFechaEnvio}
-                        onChange={(e) => setEditFechaEnvio(e.target.value)}
-                        required
-                        onClick={(e) => { try { (e.currentTarget as any).showPicker?.(); } catch (err) {} }}
-                        onFocus={(e) => { try { (e.currentTarget as any).showPicker?.(); } catch (err) {} }}
-                        className="w-full bg-slate-900 border border-slate-700 text-slate-100 rounded-lg text-xs p-2.5 focus:outline-none cursor-pointer"
-                      />
-                    </div>
-
-                    <div>
-                      <label className="block text-xs font-bold text-slate-400 uppercase tracking-wide mb-1.5">No. Guía / Rastreo</label>
-                      <input
-                        type="text"
-                        placeholder="Opcional..."
-                        value={editPaqueteriaGuia}
-                        onChange={(e) => setEditPaqueteriaGuia(e.target.value)}
-                        className="w-full bg-slate-900 border border-slate-700 text-sky-300 rounded-lg text-xs p-2.5 focus:outline-none font-mono uppercase"
-                      />
-                    </div>
-
-                    <div>
-                      <label className="block text-xs font-bold text-slate-400 uppercase tracking-wide mb-1.5">Estatus</label>
-                      <select
-                        value={['EN PAQUETERÍA', 'PROGRAMADO', 'FINALIZADO'].includes(editEstatusLog) ? editEstatusLog : 'EN PAQUETERÍA'}
-                        onChange={(e) => setEditEstatusLog(e.target.value)}
-                        className="w-full bg-slate-900 border border-slate-700 text-sky-300 rounded-lg text-xs p-2.5 focus:outline-none font-bold"
-                      >
-                        <option value="EN PAQUETERÍA">EN PAQUETERÍA</option>
-                        <option value="PROGRAMADO">PROGRAMADO</option>
-                        <option value="FINALIZADO">FINALIZADO</option>
-                      </select>
-                    </div>
-                  </div>
-                </>
-              ) : (
-                <>
-                  <div className="grid grid-cols-2 gap-4">
-                    <div>
-                      <label className="block text-xs font-bold text-slate-400 uppercase tracking-wide mb-1.5 font-bold">Fecha Envío</label>
-                      <input 
-                        type="date" 
-                        value={editFechaEnvio}
-                        onChange={(e) => handleEntregaChangeDriver(editChofer, e.target.value)}
-                        required
-                        onClick={(e) => { try { (e.currentTarget as any).showPicker?.(); } catch (err) {} }}
-                        onFocus={(e) => { try { (e.currentTarget as any).showPicker?.(); } catch (err) {} }}
-                        className="w-full bg-slate-900 border border-slate-700 text-slate-100 rounded-lg text-xs p-2.5 focus:outline-none cursor-pointer"
-                      />
-                    </div>
-
-                    <div>
-                      <label className="block text-xs font-bold text-slate-400 uppercase tracking-wide mb-1.5">Chofer</label>
-                      <select 
-                        value={editChofer}
-                        onChange={(e) => handleEntregaChangeDriver(e.target.value)}
-                        required={editEstatusLog !== 'REVISADO' && editEstatusLog !== 'REPROGRAMAR POR INCIDENCIA'}
-                        className="w-full bg-slate-900 border border-slate-700 text-slate-100 rounded-lg text-xs p-2.5 focus:outline-none"
-                      >
-                        <option value="">Seleccione...</option>
-                        {choferes.map(ch => (
-                          <option key={ch.id} value={ch.nombre}>{ch.nombre}</option>
-                        ))}
-                      </select>
-                    </div>
-                  </div>
-
-                  <div className="grid grid-cols-2 gap-4">
-                    <div>
-                      <label className="block text-xs font-bold text-slate-400 uppercase tracking-wide mb-1.5">Estatus</label>
-                      <select 
-                        value={editEstatusLog}
-                        onChange={(e) => setEditEstatusLog(e.target.value)}
-                        required
-                        className="w-full bg-slate-900 border border-slate-700 text-slate-100 rounded-lg text-xs p-2.5 focus:outline-none font-bold"
-                      >
-                        <option value="REVISADO">REVISADO</option>
-                        <option value="PROGRAMADO">PROGRAMADO</option>
-                        <option value="REPROGRAMAR POR INCIDENCIA">REPROGRAMAR POR INCIDENCIA</option>
-                      </select>
-                    </div>
-
-                    <div>
-                      <label className="block text-xs font-bold text-slate-400 uppercase tracking-wide mb-1.5">Secuencia Ruta</label>
-                      <select 
-                        value={editOrden}
-                        onChange={(e) => setEditOrden(e.target.value === '' ? '' : Number(e.target.value))}
-                        className="w-full bg-slate-900 border border-slate-700 text-amber-400 rounded-lg text-xs p-2.5 focus:outline-none font-bold"
-                      >
-                        <option value="">Definir Orden...</option>
-                        {Array.from({ length: 15 }, (_, i) => i + 1).map(n => (
-                          <option key={n} value={n}>Parada #{n}</option>
-                        ))}
-                      </select>
-                      <p className="text-[10px] text-slate-500 mt-1">Se recalcula aut. al cambiar chofer/fecha</p>
-                    </div>
-                  </div>
-                </>
-              )}
-
-              <div>
-                <label className="block text-xs font-bold text-slate-400 uppercase tracking-wide mb-1.5">Observaciones de Logística</label>
-                <textarea 
-                  placeholder={editModalidadEnvio === 'PAQUETERIA' ? 'Indicaciones sobre embalaje, recolección de paquetería o entrega en sucursal...' : 'Instrucciones al operador sobre maniobras, horarios de recepción...'}
-                  value={editObsLog}
-                  onChange={(e) => setEditObsLog(e.target.value)}
-                  rows={2}
-                  className="w-full bg-slate-900 border border-slate-700 text-slate-100 rounded-lg text-xs p-2.5 focus:outline-none"
-                />
-              </div>
-
-              <div className="pt-2 pb-1 shrink-0">
+              <div className="px-4 py-3.5 sm:px-6 sm:py-4 border-t border-slate-800 bg-slate-900/95 shrink-0">
                 <button 
                   type="submit"
                   className={`w-full ${editModalidadEnvio === 'PAQUETERIA' ? 'bg-sky-600 hover:bg-sky-500 shadow-sky-950' : 'bg-teal-600 hover:bg-teal-500 shadow-teal-950'} text-white font-bold py-3 px-4 rounded-xl text-xs uppercase tracking-wide transition shadow-lg cursor-pointer`}
@@ -1666,84 +1756,87 @@ export const Logistica: React.FC = () => {
               </div>
             </form>
           </div>
-        </div>
+        </div>,
+        document.body
       )}
 
       {/* ASSIGNMENT RECOLECCION POPUP MODAL */}
-      {recsModalOpen && selectedRec && (
+      {recsModalOpen && selectedRec && createPortal(
         <div 
           onClick={(e) => { if (e.target === e.currentTarget) setRecsModalOpen(false); }}
-          className="fixed inset-0 z-50 flex justify-center items-start bg-black/60 backdrop-blur-sm p-4 overflow-y-auto cursor-pointer"
+          className="fixed inset-0 z-[100] flex justify-center items-center bg-black/65 backdrop-blur-sm p-2.5 sm:p-4 cursor-pointer"
         >
-          <div className="bg-slate-900 border border-slate-800 rounded-2xl w-full max-w-md shadow-2xl my-8 cursor-default overflow-hidden flex flex-col max-h-[90vh]">
-            <div className="flex justify-between items-center p-5 border-b border-slate-800 shrink-0">
-              <h2 className="text-slate-100 font-bold text-base uppercase tracking-wider">
+          <div className="bg-slate-900 border border-slate-800 rounded-2xl w-full max-w-lg shadow-2xl cursor-default overflow-hidden flex flex-col max-h-[calc(100dvh-1.25rem)] sm:max-h-[90dvh]">
+            <div className="flex justify-between items-center gap-3 px-4 py-3.5 sm:px-5 sm:py-4 border-b border-slate-800 shrink-0">
+              <h2 className="text-slate-100 font-bold text-sm sm:text-base uppercase tracking-wider truncate min-w-0">
                 Planificar Recolección: <span className="text-teal-400">{selectedRec.id}</span>
               </h2>
-              <button onClick={() => setRecsModalOpen(false)} className="text-slate-400 hover:text-slate-200 transition">
+              <button type="button" onClick={() => setRecsModalOpen(false)} className="text-slate-400 hover:text-slate-200 transition p-1 shrink-0 cursor-pointer">
                 <X size={20} />
               </button>
             </div>
 
-            <form onSubmit={handleRecSave} className="p-6 space-y-4 overflow-y-auto flex-grow">
-              <div>
-                <label className="block text-xs font-bold text-slate-400 uppercase tracking-wide mb-1.5 font-bold">Chofer Asignado</label>
-                <select 
-                  value={editChoferRec}
-                  onChange={(e) => handleRecChangeDriver(e.target.value)}
-                  required
-                  className="w-full bg-slate-900 border border-slate-700 text-slate-100 rounded-lg text-xs p-2.5 focus:outline-none"
-                >
-                  <option value="">Seleccione...</option>
-                  {choferes.map(ch => (
-                    <option key={ch.id} value={ch.nombre}>{ch.nombre}</option>
-                  ))}
-                </select>
-              </div>
-
-              <div className="grid grid-cols-2 gap-4">
-                <div>
-                  <label className="block text-xs font-bold text-slate-400 uppercase tracking-wide mb-1.5">Fecha Ejecución</label>
-                  <input 
-                    type="date" 
-                    value={editFechaRec}
-                    onChange={(e) => handleRecChangeDriver(editChoferRec, e.target.value)}
+            <form onSubmit={handleRecSave} className="flex flex-col flex-1 min-h-0">
+              <div className="p-4 sm:p-6 space-y-3.5 sm:space-y-4 overflow-y-auto flex-1 min-h-0">
+                <div className="min-w-0">
+                  <label className="block text-xs font-bold text-slate-400 uppercase tracking-wide mb-1.5">Chofer Asignado</label>
+                  <select 
+                    value={editChoferRec}
+                    onChange={(e) => handleRecChangeDriver(e.target.value)}
                     required
-                    onClick={(e) => { try { (e.currentTarget as any).showPicker?.(); } catch (err) {} }}
-                    onFocus={(e) => { try { (e.currentTarget as any).showPicker?.(); } catch (err) {} }}
-                    className="w-full bg-slate-900 border border-slate-700 text-slate-100 rounded-lg text-xs p-2.5 focus:outline-none cursor-pointer"
-                  />
+                    className="w-full min-w-0 bg-slate-900 border border-slate-700 text-slate-100 rounded-lg text-base sm:text-xs p-2.5 focus:outline-none focus:border-teal-500"
+                  >
+                    <option value="">Seleccione...</option>
+                    {choferes.map(ch => (
+                      <option key={ch.id} value={ch.nombre}>{ch.nombre}</option>
+                    ))}
+                  </select>
                 </div>
 
-                <div>
-                  <label className="block text-xs font-bold text-slate-400 uppercase tracking-wide mb-1.5">Estatus</label>
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 sm:gap-4">
+                  <div className="min-w-0">
+                    <label className="block text-xs font-bold text-slate-400 uppercase tracking-wide mb-1.5">Fecha Ejecución</label>
+                    <input 
+                      type="date" 
+                      value={editFechaRec}
+                      onChange={(e) => handleRecChangeDriver(editChoferRec, e.target.value)}
+                      required
+                      onClick={(e) => { try { (e.currentTarget as any).showPicker?.(); } catch (err) {} }}
+                      onFocus={(e) => { try { (e.currentTarget as any).showPicker?.(); } catch (err) {} }}
+                      className="w-full min-w-0 max-w-full appearance-none bg-slate-900 border border-slate-700 text-slate-100 rounded-lg text-base sm:text-xs p-2.5 focus:outline-none focus:border-teal-500 cursor-pointer"
+                    />
+                  </div>
+
+                  <div className="min-w-0">
+                    <label className="block text-xs font-bold text-slate-400 uppercase tracking-wide mb-1.5">Estatus</label>
+                    <select 
+                      value={editEstatusRec}
+                      onChange={(e) => setEditEstatusRec(e.target.value)}
+                      required
+                      className="w-full min-w-0 bg-slate-900 border border-slate-700 text-slate-100 rounded-lg text-base sm:text-xs p-2.5 focus:outline-none focus:border-teal-500 font-bold"
+                    >
+                      <option value="REVISADO">REVISADO</option>
+                      <option value="PROGRAMADO">PROGRAMADO</option>
+                    </select>
+                  </div>
+                </div>
+
+                <div className="min-w-0">
+                  <label className="block text-xs font-bold text-slate-400 uppercase tracking-wide mb-1.5">Secuencia Ruta Global</label>
                   <select 
-                    value={editEstatusRec}
-                    onChange={(e) => setEditEstatusRec(e.target.value)}
-                    required
-                    className="w-full bg-slate-900 border border-slate-700 text-slate-100 rounded-lg text-xs p-2.5 focus:outline-none font-bold"
+                    value={editOrdenRec}
+                    onChange={(e) => setEditOrdenRec(e.target.value === '' ? '' : Number(e.target.value))}
+                    className="w-full min-w-0 bg-slate-900 border border-slate-700 text-amber-400 rounded-lg text-base sm:text-xs p-2.5 focus:outline-none focus:border-teal-500 font-bold"
                   >
-                    <option value="REVISADO">REVISADO</option>
-                    <option value="PROGRAMADO">PROGRAMADO</option>
+                    <option value="">Definir Orden...</option>
+                    {Array.from({ length: 20 }, (_, i) => i + 1).map(n => (
+                      <option key={n} value={n}>Parada #{n}</option>
+                    ))}
                   </select>
                 </div>
               </div>
 
-              <div>
-                <label className="block text-xs font-bold text-slate-400 uppercase tracking-wide mb-1.5">Secuencia Ruta Global</label>
-                <select 
-                  value={editOrdenRec}
-                  onChange={(e) => setEditOrdenRec(e.target.value === '' ? '' : Number(e.target.value))}
-                  className="w-full bg-slate-900 border border-slate-700 text-amber-400 rounded-lg text-xs p-2.5 focus:outline-none font-bold"
-                >
-                  <option value="">Definir Orden...</option>
-                  {Array.from({ length: 20 }, (_, i) => i + 1).map(n => (
-                    <option key={n} value={n}>Parada #{n}</option>
-                  ))}
-                </select>
-              </div>
-
-              <div className="pt-2 pb-1 shrink-0">
+              <div className="px-4 py-3.5 sm:px-6 sm:py-4 border-t border-slate-800 bg-slate-900/95 shrink-0">
                 <button 
                   type="submit"
                   className="w-full bg-teal-600 hover:bg-teal-500 text-white font-bold py-3 px-4 rounded-xl text-xs uppercase tracking-wide transition shadow-lg shadow-teal-950 cursor-pointer"
@@ -1753,114 +1846,117 @@ export const Logistica: React.FC = () => {
               </div>
             </form>
           </div>
-        </div>
+        </div>,
+        document.body
       )}
 
           {/* NEW RECOLLECTION BY LOGISTICS BUILDER MODAL */}
-      {nuevaRecOpen && (
+      {nuevaRecOpen && createPortal(
         <div 
           onClick={(e) => { if (e.target === e.currentTarget) setNuevaRecOpen(false); }}
-          className="fixed inset-0 z-50 flex justify-center items-start bg-black/60 backdrop-blur-sm p-4 overflow-y-auto cursor-pointer"
+          className="fixed inset-0 z-[100] flex justify-center items-center bg-black/65 backdrop-blur-sm p-2.5 sm:p-4 cursor-pointer"
         >
-          <div className="bg-slate-900 border border-slate-800 rounded-2xl w-full max-w-md shadow-2xl my-8 cursor-default overflow-hidden flex flex-col max-h-[90vh]">
-            <div className="flex justify-between items-center p-5 border-b border-slate-800 shrink-0">
-              <h2 className="text-slate-100 font-bold text-sm tracking-widest uppercase">
+          <div className="bg-slate-900 border border-slate-800 rounded-2xl w-full max-w-lg shadow-2xl cursor-default overflow-hidden flex flex-col max-h-[calc(100dvh-1.25rem)] sm:max-h-[90dvh]">
+            <div className="flex justify-between items-center gap-3 px-4 py-3.5 sm:px-5 sm:py-4 border-b border-slate-800 shrink-0">
+              <h2 className="text-slate-100 font-bold text-sm tracking-widest uppercase truncate min-w-0">
                 Nueva Recolección Directa
               </h2>
-              <button onClick={() => setNuevaRecOpen(false)} className="text-slate-400 hover:text-slate-200 transition">
+              <button type="button" onClick={() => setNuevaRecOpen(false)} className="text-slate-400 hover:text-slate-200 transition p-1 shrink-0 cursor-pointer">
                 <X size={20} />
               </button>
             </div>
 
-            <form onSubmit={handleNuevaRecLogSubmit} className="p-6 space-y-4 overflow-y-auto flex-grow">
-              <div>
-                <label className="block text-xs font-bold text-slate-400 uppercase tracking-wide mb-1.5">ID Folio</label>
-                <div className="flex">
-                  <span className="bg-slate-850 text-slate-300 px-3 py-2 border border-slate-700 rounded-l-lg text-sm font-bold flex items-center font-mono">
-                    REC-
-                  </span>
+            <form onSubmit={handleNuevaRecLogSubmit} className="flex flex-col flex-1 min-h-0">
+              <div className="p-4 sm:p-6 space-y-3.5 sm:space-y-4 overflow-y-auto flex-1 min-h-0">
+                <div className="min-w-0">
+                  <label className="block text-xs font-bold text-slate-400 uppercase tracking-wide mb-1.5">ID Folio</label>
+                  <div className="flex">
+                    <span className="bg-slate-850 text-slate-300 px-3 py-2 border border-slate-700 rounded-l-lg text-sm font-bold flex items-center font-mono shrink-0">
+                      REC-
+                    </span>
+                    <input 
+                      type="text" 
+                      placeholder="Ej: L99B"
+                      value={newFolio}
+                      onChange={(e) => setNewFolio(e.target.value)}
+                      required
+                      className="w-full min-w-0 bg-slate-900 border-y border-r border-slate-700 rounded-r-lg text-base sm:text-sm text-slate-100 p-2 focus:outline-none focus:ring-1 focus:ring-teal-500 uppercase font-bold"
+                    />
+                  </div>
+                </div>
+
+                {/* Autocomplete suppliers inputs */}
+                <div className="relative min-w-0">
+                  <label className="block text-xs font-bold text-slate-400 uppercase tracking-wide mb-1.5">Proveedor</label>
                   <input 
                     type="text" 
-                    placeholder="Ej: L99B"
-                    value={newFolio}
-                    onChange={(e) => setNewFolio(e.target.value)}
+                    placeholder="Buscar o registrar proveedor..."
+                    value={newProveedor}
+                    onChange={(e) => handleProvLogChange(e.target.value)}
                     required
-                    className="w-full bg-slate-900 border-y border-r border-slate-700 rounded-r-lg text-sm text-slate-100 p-2 focus:outline-none focus:ring-1 focus:ring-teal-500 uppercase font-bold"
+                    className="w-full min-w-0 bg-slate-900 border border-slate-700 text-slate-100 rounded-lg text-base sm:text-sm p-2.5 focus:outline-none"
+                  />
+
+                  {sugProvs.length > 0 && (
+                    <div className="absolute left-0 right-0 top-full mt-1 bg-slate-900 border border-slate-700 rounded-lg shadow-xl max-h-40 overflow-y-auto z-50 divide-y divide-slate-800">
+                      {sugProvs.map((pr, i) => (
+                        <div 
+                          key={i} 
+                          onClick={() => selectProvLogSug(pr)}
+                          className="p-2.5 hover:bg-slate-700/60 cursor-pointer text-xs transition flex items-center justify-between gap-2"
+                        >
+                          <div className="min-w-0">
+                            <p className="font-bold text-slate-100 truncate">{pr.nombre}</p>
+                            <p className="text-slate-400 text-[10px] truncate">{pr.direccion || 'Sin dirección registrada'}</p>
+                          </div>
+                          {pr._tipoSug === 'PAQUETERÍA' && (
+                            <span className="text-[9px] font-bold uppercase px-1.5 py-0.5 rounded bg-sky-950 text-sky-300 border border-sky-800 shrink-0">
+                              Paquetería
+                            </span>
+                          )}
+                        </div>
+                      ))}
+                    </div>
+                  )}
+                </div>
+
+                <div className="min-w-0">
+                  <label className="block text-xs font-bold text-slate-400 uppercase tracking-wide mb-1.5">Dirección de Recolección</label>
+                  <textarea 
+                    placeholder="Dirección física completa..."
+                    value={newDireccion}
+                    onChange={(e) => setNewDireccion(e.target.value)}
+                    required
+                    rows={2}
+                    className="w-full min-w-0 bg-slate-900 border border-slate-700 text-slate-100 rounded-lg text-base sm:text-sm p-2.5 focus:outline-none"
+                  />
+                </div>
+
+                <div className="min-w-0">
+                  <label className="block text-xs font-bold text-slate-400 uppercase tracking-wide mb-1.5">Referencias</label>
+                  <input 
+                    type="text" 
+                    placeholder="Detalles del local, portón..."
+                    value={newReferencias}
+                    onChange={(e) => setNewReferencias(e.target.value)}
+                    className="w-full min-w-0 bg-slate-900 border border-slate-700 text-slate-100 rounded-lg text-base sm:text-sm p-2.5 focus:outline-none"
+                  />
+                </div>
+
+                <div className="min-w-0">
+                  <label className="block text-xs font-bold text-slate-400 uppercase tracking-wide mb-1.5">Materiales a Traer</label>
+                  <textarea 
+                    placeholder="Detalle de bultos o herrajes..."
+                    value={newMaterial}
+                    onChange={(e) => setNewMaterial(e.target.value)}
+                    required
+                    rows={2}
+                    className="w-full min-w-0 bg-slate-900 border border-slate-700 text-slate-100 rounded-lg text-base sm:text-sm p-2.5 focus:outline-none"
                   />
                 </div>
               </div>
 
-              {/* Autocomplete suppliers inputs */}
-              <div className="relative">
-                <label className="block text-xs font-bold text-slate-400 uppercase tracking-wide mb-1.5">Proveedor</label>
-                <input 
-                  type="text" 
-                  placeholder="Buscar o registrar proveedor..."
-                  value={newProveedor}
-                  onChange={(e) => handleProvLogChange(e.target.value)}
-                  required
-                  className="w-full bg-slate-900 border border-slate-700 text-slate-100 rounded-lg text-sm p-2.5 focus:outline-none"
-                />
-
-                {sugProvs.length > 0 && (
-                  <div className="absolute left-0 right-0 top-full mt-1 bg-slate-900 border border-slate-700 rounded-lg shadow-xl max-h-40 overflow-y-auto z-50 divide-y divide-slate-800">
-                    {sugProvs.map((pr, i) => (
-                      <div 
-                        key={i} 
-                        onClick={() => selectProvLogSug(pr)}
-                        className="p-2.5 hover:bg-slate-700/60 cursor-pointer text-xs transition flex items-center justify-between gap-2"
-                      >
-                        <div className="min-w-0">
-                          <p className="font-bold text-slate-100 truncate">{pr.nombre}</p>
-                          <p className="text-slate-400 text-[10px] truncate">{pr.direccion || 'Sin dirección registrada'}</p>
-                        </div>
-                        {pr._tipoSug === 'PAQUETERÍA' && (
-                          <span className="text-[9px] font-bold uppercase px-1.5 py-0.5 rounded bg-sky-950 text-sky-300 border border-sky-800 shrink-0">
-                            Paquetería
-                          </span>
-                        )}
-                      </div>
-                    ))}
-                  </div>
-                )}
-              </div>
-
-              <div>
-                <label className="block text-xs font-bold text-slate-400 uppercase tracking-wide mb-1.5">Dirección de Recolección</label>
-                <textarea 
-                  placeholder="Dirección física completa..."
-                  value={newDireccion}
-                  onChange={(e) => setNewDireccion(e.target.value)}
-                  required
-                  rows={2}
-                  className="w-full bg-slate-900 border border-slate-700 text-slate-100 rounded-lg text-sm p-2.5 focus:outline-none"
-                />
-              </div>
-
-              <div>
-                <label className="block text-xs font-bold text-slate-400 uppercase tracking-wide mb-1.5">Referencias</label>
-                <input 
-                  type="text" 
-                  placeholder="Detalles del local, portón..."
-                  value={newReferencias}
-                  onChange={(e) => setNewReferencias(e.target.value)}
-                  className="w-full bg-slate-900 border border-slate-700 text-slate-100 rounded-lg text-sm p-2.5 focus:outline-none"
-                />
-              </div>
-
-              <div>
-                <label className="block text-xs font-bold text-slate-400 uppercase tracking-wide mb-1.5">Materiales a Traer</label>
-                <textarea 
-                  placeholder="Detalle de bultos o herrajes..."
-                  value={newMaterial}
-                  onChange={(e) => setNewMaterial(e.target.value)}
-                  required
-                  rows={2}
-                  className="w-full bg-slate-900 border border-slate-700 text-slate-100 rounded-lg text-sm p-2.5 focus:outline-none"
-                />
-              </div>
-
-              <div className="pt-2 pb-1 shrink-0">
+              <div className="px-4 py-3.5 sm:px-6 sm:py-4 border-t border-slate-800 bg-slate-900/95 shrink-0">
                 <button 
                   type="submit"
                   className="w-full bg-emerald-600 hover:bg-emerald-500 text-white font-bold py-3 px-4 rounded-xl text-xs uppercase tracking-wide transition shadow-lg shadow-emerald-950 cursor-pointer"
@@ -1870,24 +1966,25 @@ export const Logistica: React.FC = () => {
               </div>
             </form>
           </div>
-        </div>
+        </div>,
+        document.body
       )}
 
       {/* TIMETRUCK CHRONOGRAM MODAL WINDOW */}
-      {cronoOpen && cronoData && (
+      {cronoOpen && cronoData && createPortal(
         <div 
           onClick={(e) => { if (e.target === e.currentTarget) setCronoOpen(false); }}
-          className="fixed inset-0 z-50 flex justify-center items-start bg-black/60 backdrop-blur-sm p-4 overflow-y-auto cursor-pointer"
+          className="fixed inset-0 z-[100] flex justify-center items-center bg-black/65 backdrop-blur-sm p-2.5 sm:p-4 cursor-pointer"
         >
-          <div className="bg-slate-900 border border-slate-800 rounded-2xl w-full max-w-sm shadow-2xl my-8 cursor-default overflow-hidden flex flex-col max-h-[90vh]">
-            <div className="flex justify-between items-center p-5 border-b border-slate-800 shrink-0">
-              <h3 className="font-bold text-slate-100 text-base">Cronograma: {cronoChofer}</h3>
-              <button onClick={() => setCronoOpen(false)} className="text-slate-400 hover:text-slate-100">
+          <div className="bg-slate-900 border border-slate-800 rounded-2xl w-full max-w-md shadow-2xl cursor-default overflow-hidden flex flex-col max-h-[calc(100dvh-1.25rem)] sm:max-h-[90dvh]">
+            <div className="flex justify-between items-center gap-3 px-4 py-3.5 sm:px-5 sm:py-4 border-b border-slate-800 shrink-0">
+              <h3 className="font-bold text-slate-100 text-sm sm:text-base truncate min-w-0">Cronograma: {cronoChofer}</h3>
+              <button type="button" onClick={() => setCronoOpen(false)} className="text-slate-400 hover:text-slate-100 p-1 shrink-0 cursor-pointer">
                 <X size={18} />
               </button>
             </div>
 
-            <div className="p-6 overflow-y-auto flex-grow space-y-4">
+            <div className="p-4 sm:p-6 overflow-y-auto flex-1 min-h-0 space-y-4">
               <div className="bg-teal-950/40 border border-teal-900 text-teal-300 p-3 rounded-lg text-xs text-center space-y-1 mb-4 shrink-0">
                 <p className="font-bold">📅 RUTA: {cronoData.fechaConsultada}</p>
                 <p className="opacity-95 text-slate-300 text-center">
@@ -1908,9 +2005,9 @@ export const Logistica: React.FC = () => {
                     }`} />
                     
                     <div className="p-3 bg-slate-900/60 rounded-xl border border-slate-800 text-xs text-left">
-                      <div className="flex justify-between items-center">
+                      <div className="flex justify-between items-center gap-2">
                         <span className="text-[10px] text-slate-500 font-bold">{p.tipo} #{p.id}</span>
-                        <span className={`text-[9px] font-black px-1.5 py-0.5 rounded ${
+                        <span className={`text-[9px] font-black px-1.5 py-0.5 rounded shrink-0 ${
                           p.realizado ? 'bg-rose-950/40 text-rose-400 border border-rose-950' :
                           p.enRuta ? 'bg-emerald-950 text-emerald-400 border border-emerald-900' :
                           'bg-amber-950 text-amber-400 border border-amber-900'
@@ -1919,7 +2016,7 @@ export const Logistica: React.FC = () => {
                         </span>
                       </div>
 
-                      <p className="font-bold mt-1 text-slate-200">{p.destino}</p>
+                      <p className="font-bold mt-1 text-slate-200 break-words">{p.destino}</p>
                       <p className="text-[11px] text-slate-500 truncate mt-0.5">{p.direccion}</p>
                       
                       <p className={`text-[11px] font-extrabold mt-2 flex items-center gap-1 ${
@@ -1933,34 +2030,36 @@ export const Logistica: React.FC = () => {
               </div>
             </div>
           </div>
-        </div>
+        </div>,
+        document.body
       )}
 
       {/* CATALOG DIRECTORY CRUD INNER DRAWER / INTERACTIVE POPUP */}
-      {activeCatalog && (
+      {activeCatalog && createPortal(
         <div 
           onClick={(e) => { if (e.target === e.currentTarget) { setActiveCatalog(null); setEditingItemIdx(null); } }}
-          className="fixed inset-0 z-50 flex justify-center items-start bg-black/70 backdrop-blur-sm p-4 overflow-y-auto cursor-pointer"
+          className="fixed inset-0 z-[100] flex justify-center items-center bg-black/70 backdrop-blur-sm p-2.5 sm:p-4 cursor-pointer"
         >
-          <div className="bg-slate-900 border border-slate-800 rounded-2xl w-full max-w-4xl shadow-2xl p-6 overflow-hidden flex flex-col max-h-[85vh] my-8 cursor-default">
-            <div className="flex justify-between items-center pb-4 border-b border-slate-800 mb-4 shrink-0">
-              <h3 className="font-bold text-slate-100 text-lg uppercase tracking-wide flex items-center gap-1.5">
+          <div className="bg-slate-900 border border-slate-800 rounded-2xl w-full max-w-4xl shadow-2xl p-4 sm:p-6 overflow-hidden flex flex-col max-h-[calc(100dvh-1.25rem)] sm:max-h-[90dvh] cursor-default">
+            <div className="flex justify-between items-center gap-3 pb-3 sm:pb-4 border-b border-slate-800 mb-3 sm:mb-4 shrink-0">
+              <h3 className="font-bold text-slate-100 text-base sm:text-lg uppercase tracking-wide flex items-center gap-1.5 truncate min-w-0">
                 ⚙️ Catálogos: {activeCatalog}
               </h3>
               <button 
+                type="button"
                 onClick={() => { setActiveCatalog(null); setEditingItemIdx(null); }} 
-                className="text-slate-400 hover:text-slate-100"
+                className="text-slate-400 hover:text-slate-100 p-1 shrink-0 cursor-pointer"
               >
                 <X size={20} />
               </button>
             </div>
 
             {/* Catalog inline Builder forms */}
-            <div className="bg-slate-950/30 p-4 rounded-xl border border-slate-800/80 mb-4 space-y-3 shrink-0">
+            <div className="bg-slate-950/30 p-3.5 sm:p-4 rounded-xl border border-slate-800/80 mb-3 sm:mb-4 space-y-3 shrink-0">
               <h4 className="text-xs uppercase font-extrabold text-teal-400 tracking-wider">
                 {editingItemIdx !== null ? 'Modificar Registro Seleccionado' : 'Añadir Nuevo Registro al Catálogo'}
               </h4>
-              <div className={`grid grid-cols-1 ${activeCatalog === 'UNIDADES' ? 'md:grid-cols-4' : 'md:grid-cols-3'} gap-3`}>
+              <div className={`grid grid-cols-1 ${activeCatalog === 'UNIDADES' ? 'sm:grid-cols-2 md:grid-cols-4' : 'md:grid-cols-3'} gap-3`}>
                 <input 
                   type="text" 
                   placeholder={
@@ -1976,7 +2075,7 @@ export const Logistica: React.FC = () => {
                   }
                   value={catalogsNewName}
                   onChange={(e) => setCatalogsNewName(e.target.value)}
-                  className="bg-slate-900 border border-slate-800 rounded-lg text-xs p-2.5 text-slate-100 focus:outline-none"
+                  className="w-full min-w-0 bg-slate-900 border border-slate-800 rounded-lg text-base sm:text-xs p-2.5 text-slate-100 focus:outline-none"
                 />
 
                 {activeCatalog === 'UNIDADES' ? (
@@ -1986,7 +2085,7 @@ export const Logistica: React.FC = () => {
                       placeholder="Placa del Vehículo (Ej: JAL-1234)"
                       value={catalogsNewPlaca}
                       onChange={(e) => setCatalogsNewPlaca(e.target.value)}
-                      className="bg-slate-900 border border-slate-800 rounded-lg text-xs p-2.5 text-slate-100 focus:outline-none"
+                      className="w-full min-w-0 bg-slate-900 border border-slate-800 rounded-lg text-base sm:text-xs p-2.5 text-slate-100 focus:outline-none"
                     />
                     <input 
                       type="number" 
@@ -1994,7 +2093,7 @@ export const Logistica: React.FC = () => {
                       placeholder="Rendimiento (km/Lt)"
                       value={catalogsNewRendimiento}
                       onChange={(e) => setCatalogsNewRendimiento(e.target.value)}
-                      className="bg-slate-900 border border-slate-800 rounded-lg text-xs p-2.5 text-slate-100 focus:outline-none"
+                      className="w-full min-w-0 bg-slate-900 border border-slate-800 rounded-lg text-base sm:text-xs p-2.5 text-slate-100 focus:outline-none"
                     />
                     <input 
                       type="number" 
@@ -2002,7 +2101,7 @@ export const Logistica: React.FC = () => {
                       placeholder="Precio Combustible ($/Lt)"
                       value={catalogsNewPrecioCombustible}
                       onChange={(e) => setCatalogsNewPrecioCombustible(e.target.value)}
-                      className="bg-slate-900 border border-slate-800 rounded-lg text-xs p-2.5 text-slate-100 focus:outline-none"
+                      className="w-full min-w-0 bg-slate-900 border border-slate-800 rounded-lg text-base sm:text-xs p-2.5 text-slate-100 focus:outline-none"
                     />
                   </>
                 ) : (
@@ -2013,7 +2112,7 @@ export const Logistica: React.FC = () => {
                         placeholder={activeCatalog === 'PAQUETERIAS' ? 'Dirección de Sucursal / Bodega' : 'Dirección Física Completa'}
                         value={catalogsNewAddress}
                         onChange={(e) => setCatalogsNewAddress(e.target.value)}
-                        className="bg-slate-900 border border-slate-800 rounded-lg text-xs p-2.5 text-slate-100 focus:outline-none"
+                        className="w-full min-w-0 bg-slate-900 border border-slate-800 rounded-lg text-base sm:text-xs p-2.5 text-slate-100 focus:outline-none"
                       />
                     )}
 
@@ -2029,7 +2128,7 @@ export const Logistica: React.FC = () => {
                         }
                         value={catalogsNewRefOrSiglas}
                         onChange={(e) => setCatalogsNewRefOrSiglas(e.target.value)}
-                        className="bg-slate-900 border border-slate-800 rounded-lg text-xs p-2.5 text-slate-100 focus:outline-none"
+                        className="w-full min-w-0 bg-slate-900 border border-slate-800 rounded-lg text-base sm:text-xs p-2.5 text-slate-100 focus:outline-none"
                       />
                     )}
                   </>
@@ -2073,7 +2172,7 @@ export const Logistica: React.FC = () => {
             </div>
 
             {/* Catalog inline Table directories list */}
-            <div className="flex-1 overflow-y-auto">
+            <div className="flex-1 min-h-0 overflow-auto">
               <table className="w-full text-left border-collapse">
                 <thead>
                   <tr className="border-b border-slate-800 text-slate-400 text-[10px] uppercase font-bold tracking-wider">
@@ -2187,81 +2286,84 @@ export const Logistica: React.FC = () => {
               </table>
             </div>
           </div>
-        </div>
+        </div>,
+        document.body
       )}
 
       {/* MODAL: REPORTAR ERROR DE CAPTURA A TIENDA */}
-      {errorModalOpen && errorPedido && (
+      {errorModalOpen && errorPedido && createPortal(
         <div
           onClick={(e) => { if (e.target === e.currentTarget) setErrorModalOpen(false); }}
-          className="fixed inset-0 z-50 flex justify-center items-start bg-black/70 backdrop-blur-sm p-4 overflow-y-auto cursor-pointer"
+          className="fixed inset-0 z-[100] flex justify-center items-center bg-black/70 backdrop-blur-sm p-2.5 sm:p-4 cursor-pointer"
         >
-          <div className="bg-slate-900 border border-rose-800/70 rounded-2xl w-full max-w-lg shadow-2xl my-8 cursor-default overflow-hidden flex flex-col">
-            <div className="flex justify-between items-center p-5 border-b border-slate-800 shrink-0 bg-rose-950/25">
-              <div>
-                <h2 className="text-rose-200 font-bold text-sm tracking-wider uppercase flex items-center gap-2">
-                  <AlertTriangle size={16} className="text-rose-400" />
-                  Reportar Error de Captura · #{errorPedido.ticket}
+          <div className="bg-slate-900 border border-rose-800/70 rounded-2xl w-full max-w-lg shadow-2xl cursor-default overflow-hidden flex flex-col max-h-[calc(100dvh-1.25rem)] sm:max-h-[90dvh]">
+            <div className="flex justify-between items-center gap-3 px-4 py-3.5 sm:px-5 sm:py-4 border-b border-slate-800 shrink-0 bg-rose-950/25">
+              <div className="min-w-0">
+                <h2 className="text-rose-200 font-bold text-sm tracking-wider uppercase flex items-center gap-2 truncate">
+                  <AlertTriangle size={16} className="text-rose-400 shrink-0" />
+                  <span className="truncate">Reportar Error de Captura · #{errorPedido.ticket}</span>
                 </h2>
-                <p className="text-[11px] text-slate-400 mt-0.5">
+                <p className="text-[11px] text-slate-400 mt-0.5 truncate">
                   Tienda origen: <strong className="text-teal-300">{errorPedido.tienda}</strong> · Cliente: <strong className="text-slate-200">{errorPedido.cliente}</strong>
                 </p>
               </div>
-              <button onClick={() => setErrorModalOpen(false)} className="text-slate-400 hover:text-slate-100"><X size={20} /></button>
+              <button type="button" onClick={() => setErrorModalOpen(false)} className="text-slate-400 hover:text-slate-100 p-1 shrink-0 cursor-pointer"><X size={20} /></button>
             </div>
 
-            <form onSubmit={handleSaveReportarError} className="p-6 space-y-4">
-              <div className="bg-slate-950/60 border border-slate-800 rounded-xl p-3 text-xs space-y-1 text-slate-300">
-                <p><span className="text-slate-500 font-semibold">Tel registrado:</span> <span className="font-mono text-slate-100">{errorPedido.tel || 'Sin teléfono'}</span></p>
-                <p><span className="text-slate-500 font-semibold">Dirección:</span> <span className="text-slate-200">{errorPedido.dir || 'Sin dirección'}</span></p>
-              </div>
+            <form onSubmit={handleSaveReportarError} className="flex flex-col flex-1 min-h-0">
+              <div className="p-4 sm:p-6 space-y-3.5 sm:space-y-4 overflow-y-auto flex-1 min-h-0">
+                <div className="bg-slate-950/60 border border-slate-800 rounded-xl p-3 text-xs space-y-1 text-slate-300 break-words">
+                  <p><span className="text-slate-500 font-semibold">Tel registrado:</span> <span className="font-mono text-slate-100">{errorPedido.tel || 'Sin teléfono'}</span></p>
+                  <p><span className="text-slate-500 font-semibold">Dirección:</span> <span className="text-slate-200">{errorPedido.dir || 'Sin dirección'}</span></p>
+                </div>
 
-              <div>
-                <label className="block text-[10px] font-bold text-slate-400 uppercase tracking-widest mb-2">
-                  ¿Qué dato está incorrecto o incompleto?
-                </label>
-                <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
-                  {[
-                    'Dirección incorrecta o incompleta',
-                    'Teléfono incorrecto o no contesta',
-                    'Faltan referencias o núm. interior',
-                    'Error en datos de cliente o carga',
-                    'Otro error de captura'
-                  ].map((opcion) => (
-                    <button
-                      key={opcion}
-                      type="button"
-                      onClick={() => setErrorMotivo(opcion)}
-                      className={`text-left text-xs font-semibold px-3 py-2.5 rounded-lg border transition cursor-pointer ${
-                        errorMotivo === opcion
-                          ? 'bg-rose-950/70 border-rose-500 text-rose-200'
-                          : 'bg-slate-950/60 border-slate-800 text-slate-300 hover:border-slate-700'
-                      }`}
-                    >
-                      {opcion}
-                    </button>
-                  ))}
+                <div>
+                  <label className="block text-[10px] font-bold text-slate-400 uppercase tracking-widest mb-2">
+                    ¿Qué dato está incorrecto o incompleto?
+                  </label>
+                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
+                    {[
+                      'Dirección incorrecta o incompleta',
+                      'Teléfono incorrecto o no contesta',
+                      'Faltan referencias o núm. interior',
+                      'Error en datos de cliente o carga',
+                      'Otro error de captura'
+                    ].map((opcion) => (
+                      <button
+                        key={opcion}
+                        type="button"
+                        onClick={() => setErrorMotivo(opcion)}
+                        className={`text-left text-xs font-semibold px-3 py-2.5 rounded-lg border transition cursor-pointer ${
+                          errorMotivo === opcion
+                            ? 'bg-rose-950/70 border-rose-500 text-rose-200'
+                            : 'bg-slate-950/60 border-slate-800 text-slate-300 hover:border-slate-700'
+                        }`}
+                      >
+                        {opcion}
+                      </button>
+                    ))}
+                  </div>
+                </div>
+
+                <div className="min-w-0">
+                  <label className="block text-[10px] font-bold text-slate-400 uppercase tracking-widest mb-1.5">
+                    Aclaración para la Tienda <span className="text-rose-400">*</span>
+                  </label>
+                  <textarea
+                    value={errorDetalle}
+                    onChange={(e) => setErrorDetalle(e.target.value)}
+                    rows={3}
+                    required
+                    placeholder="Ej: La calle no existe en ese código postal, confirmar número exterior y teléfono válido del cliente..."
+                    className="w-full min-w-0 bg-slate-950 border border-slate-700 focus:border-rose-500 text-slate-100 rounded-xl p-3 text-base sm:text-xs focus:outline-none"
+                  />
+                  <p className="text-[10px] text-slate-400 mt-1.5">
+                    El pedido pasará a <strong className="text-rose-300">CORREGIR DATOS</strong> hasta que la tienda lo edite; al corregirlo regresará como <strong className="text-cyan-300">RECARGADO</strong>.
+                  </p>
                 </div>
               </div>
 
-              <div>
-                <label className="block text-[10px] font-bold text-slate-400 uppercase tracking-widest mb-1.5">
-                  Aclaración para la Tienda <span className="text-rose-400">*</span>
-                </label>
-                <textarea
-                  value={errorDetalle}
-                  onChange={(e) => setErrorDetalle(e.target.value)}
-                  rows={3}
-                  required
-                  placeholder="Ej: La calle no existe en ese código postal, confirmar número exterior y teléfono válido del cliente..."
-                  className="w-full bg-slate-950 border border-slate-700 focus:border-rose-500 text-slate-100 rounded-xl p-3 text-xs focus:outline-none"
-                />
-                <p className="text-[10px] text-slate-400 mt-1.5">
-                  El pedido pasará a <strong className="text-rose-300">CORREGIR DATOS</strong> hasta que la tienda lo edite; al corregirlo regresará como <strong className="text-cyan-300">RECARGADO</strong>.
-                </p>
-              </div>
-
-              <div className="flex justify-end gap-2 pt-2 border-t border-slate-800">
+              <div className="flex justify-end gap-2 px-4 py-3.5 sm:px-6 sm:py-4 border-t border-slate-800 bg-slate-900/95 shrink-0">
                 <button
                   type="button"
                   onClick={() => setErrorModalOpen(false)}
@@ -2278,7 +2380,8 @@ export const Logistica: React.FC = () => {
               </div>
             </form>
           </div>
-        </div>
+        </div>,
+        document.body
       )}
     </div>
   );

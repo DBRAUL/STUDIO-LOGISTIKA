@@ -213,6 +213,7 @@ interface LogistikaContextType {
   guardarServicioConOrden: (p: { id: string; hoja: 'ENTREGAS' | 'RECOLECCIONES'; chofer: string; fecha: string; estatus: string; orden: number | ''; obs?: string; direccion?: string }) => { ok: boolean; msg?: string; ordenFinal?: number | '' };
   asignarPaqueteriaPedido: (p: { ticket: string; paqueteriaNombre: string; paqueteriaCosto: number; paqueteriaGuia?: string; fechaEnvio: string; estatus: 'EN PAQUETERÍA' | 'PROGRAMADO' | 'FINALIZADO'; obs?: string }) => { ok: boolean; msg?: string };
   finalizarPedidoOficina: (p: { ticket: string; receptor?: string; comentario?: string; origen?: 'LOGISTICA' | 'ADMIN' }) => { ok: boolean; msg?: string };
+  finalizarRecoleccionOficina: (p: { id: string; comentario?: string; origen?: 'LOGISTICA' | 'ADMIN' }) => { ok: boolean; msg?: string };
   reportarErrorCapturaPedido: (p: { ticket: string; motivo: string; detalle?: string; origen?: 'LOGISTICA' | 'ADMIN' }) => { ok: boolean; msg?: string };
   
   obtenerSiguienteOrdenGlobal: (chofer: string, fecha: string) => number;
@@ -1579,6 +1580,98 @@ export const LogistikaProvider: React.FC<{ children: React.ReactNode }> = ({ chi
     }
   };
 
+  const finalizarRecoleccionOficina = (p: {
+    id: string;
+    comentario?: string;
+    origen?: 'LOGISTICA' | 'ADMIN';
+  }): { ok: boolean; msg?: string } => {
+    try {
+      const updatedPedidos = [...pedidos];
+      const updatedRecs = [...recolecciones];
+      const idx = updatedRecs.findIndex(x => x.id.toUpperCase() === p.id.trim().toUpperCase());
+      if (idx === -1) {
+        return { ok: false, msg: 'No se encontró la recolección a finalizar.' };
+      }
+
+      const viejo = updatedRecs[idx];
+      const wasProgrammedDriver = String(viejo.estatus || '').toUpperCase() === 'PROGRAMADO' && Boolean((viejo.chofer || '').trim());
+      const ahora = getMexicoCityDateTimeStr();
+      const comentarioNota = (p.comentario || '').trim();
+      const comentarioFinal = comentarioNota
+        ? `${comentarioNota} [Finalizado en ${p.origen || 'OFICINA'}]`
+        : (viejo.comentarioChofer || `Finalizado desde ${p.origen || 'OFICINA'}`);
+
+      updatedRecs[idx] = {
+        ...viejo,
+        estatus: 'FINALIZADO',
+        orden: null,
+        fechaReal: viejo.fechaReal || ahora.split(' ')[0],
+        fechaFinalizado: ahora,
+        comentarioChofer: comentarioFinal
+      };
+
+      if (wasProgrammedDriver) {
+        const oldChoferKey = (viejo.chofer || '').trim().toUpperCase();
+        const oldTargetDate = normalizarFecha(viejo.fechaReal || viejo.fechaDisponible || '');
+        const oldGroupItems: Array<{ id: string; hoja: 'ENTREGAS' | 'RECOLECCIONES'; ordenActual: number | null }> = [];
+
+        updatedPedidos.forEach(x => {
+          if (String(x.chofer || '').trim().toUpperCase() === oldChoferKey &&
+              normalizarFecha(x.dateenv || '') === oldTargetDate &&
+              String(x.estatus).toUpperCase() === 'PROGRAMADO') {
+            oldGroupItems.push({ id: x.ticket, hoja: 'ENTREGAS', ordenActual: x.orden ?? null });
+          }
+        });
+        updatedRecs.forEach(x => {
+          const rDate = x.fechaReal || x.fechaDisponible || '';
+          if (x.id !== viejo.id &&
+              String(x.chofer || '').trim().toUpperCase() === oldChoferKey &&
+              normalizarFecha(rDate) === oldTargetDate &&
+              String(x.estatus).toUpperCase() === 'PROGRAMADO') {
+            oldGroupItems.push({ id: x.id, hoja: 'RECOLECCIONES', ordenActual: x.orden ?? null });
+          }
+        });
+
+        oldGroupItems.sort((a, b) => {
+          if (a.ordenActual === null) return 1;
+          if (b.ordenActual === null) return -1;
+          return a.ordenActual - b.ordenActual;
+        });
+
+        oldGroupItems.forEach((x, index) => {
+          const nuevoSec = index + 1;
+          if (x.hoja === 'ENTREGAS') {
+            const pIdx = updatedPedidos.findIndex(item => item.ticket === x.id);
+            if (pIdx >= 0) updatedPedidos[pIdx] = { ...updatedPedidos[pIdx], orden: nuevoSec };
+          } else {
+            const rIdx = updatedRecs.findIndex(item => item.id === x.id);
+            if (rIdx >= 0) updatedRecs[rIdx] = { ...updatedRecs[rIdx], orden: nuevoSec };
+          }
+        });
+      }
+
+      setPedidos(updatedPedidos);
+      setRecolecciones(updatedRecs);
+      syncListsToFirestore(updatedPedidos, updatedRecs);
+
+      setDoc(doc(db, 'recolecciones', updatedRecs[idx].id), cleanPayload(updatedRecs[idx]))
+        .catch(e => handleFirestoreError(e, OperationType.WRITE, `recolecciones/${updatedRecs[idx].id}`));
+
+      const actor = viejo.chofer || p.origen || 'OFICINA';
+      const logId = `${updatedRecs[idx].id}_${actor}_finalizada`;
+      setDoc(doc(db, 'logs', logId), {
+        ticketId: updatedRecs[idx].id,
+        chofer: actor,
+        horaFin: ahora,
+        recibio: 'RECOLECTADO'
+      }).catch(e => handleFirestoreError(e, OperationType.WRITE, `logs/${logId}`));
+
+      return { ok: true };
+    } catch (e: any) {
+      return { ok: false, msg: e?.message || 'Error al finalizar recolección en oficina.' };
+    }
+  };
+
   const reportarErrorCapturaPedido = (p: {
     ticket: string;
     motivo: string;
@@ -2889,6 +2982,7 @@ export const LogistikaProvider: React.FC<{ children: React.ReactNode }> = ({ chi
       guardarServicioConOrden,
       asignarPaqueteriaPedido,
       finalizarPedidoOficina,
+      finalizarRecoleccionOficina,
       reportarErrorCapturaPedido,
       
       obtenerSiguienteOrdenGlobal,

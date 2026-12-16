@@ -64,7 +64,9 @@
         "fechaAlta": { "type": "string" },
         "orden": { "type": "integer" },
         "lat": { "type": "string" },
-        "lng": { "type": "string" }
+        "lng": { "type": "string" },
+        "fechaFinalizado": { "type": "string" },
+        "comentarioChofer": { "type": "string" }
       },
       "required": ["id", "solicitante", "proveedor", "estatus"]
     },
