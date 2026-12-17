@@ -28,6 +28,7 @@ export const Logistica: React.FC = () => {
     asignarPaqueteriaPedido,
     finalizarPedidoOficina,
     finalizarRecoleccionOficina,
+    reportarIncidenciaRecoleccionOficina,
     reportarErrorCapturaPedido,
     obtenerSiguienteOrdenGlobal,
     crearNuevaRecoleccion,
@@ -74,6 +75,13 @@ export const Logistica: React.FC = () => {
   const [editFechaRec, setEditFechaRec] = useState('');
   const [editEstatusRec, setEditEstatusRec] = useState('REVISADO');
   const [editOrdenRec, setEditOrdenRec] = useState<number | ''>('');
+
+  // Reportar Incidencia en Recolección (Logística)
+  const [recIncidenciaModalOpen, setRecIncidenciaModalOpen] = useState(false);
+  const [recIncidenciaTarget, setRecIncidenciaTarget] = useState<Recoleccion | null>(null);
+  const [recIncidenciaMotivo, setRecIncidenciaMotivo] = useState('Material retrasado o sin stock con proveedor');
+  const [recIncidenciaDetalle, setRecIncidenciaDetalle] = useState('');
+  const [recIncidenciaReprogramar, setRecIncidenciaReprogramar] = useState(true);
 
   // Nueva Recolección Modal
   const [nuevaRecOpen, setNuevaRecOpen] = useState(false);
@@ -437,9 +445,64 @@ export const Logistica: React.FC = () => {
     setEditChoferRec(r.chofer || '');
     // Translate date display safely
     setEditFechaRec(r.fechaReal || r.fechaDisponible || '');
-    setEditEstatusRec(r.estatus);
+    setEditEstatusRec(r.estatus === 'REPROGRAMAR POR INCIDENCIA' ? 'PROGRAMADO' : r.estatus);
     setEditOrdenRec(r.orden || '');
     setRecsModalOpen(true);
+  };
+
+  const handleOpenRecIncidencia = (r: Recoleccion) => {
+    const yaFinalizada = r.estatus === 'FINALIZADO' || r.estatus === 'RECOLECTADO';
+    setRecIncidenciaTarget(r);
+    setRecIncidenciaMotivo(r.incidenciaMotivo || 'Material retrasado o sin stock con proveedor');
+    setRecIncidenciaDetalle(r.incidenciaDetalle || '');
+    setRecIncidenciaReprogramar(!yaFinalizada);
+    setRecIncidenciaModalOpen(true);
+  };
+
+  const handleSaveRecIncidencia = (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!recIncidenciaTarget) return;
+    if (!recIncidenciaDetalle.trim()) {
+      Swal.fire({
+        icon: 'warning',
+        title: 'Falta comentario',
+        text: 'Escribe qué incidencia ocurrió con la recolección para dejar registro.',
+        background: '#0d1b2a',
+        color: '#fff'
+      });
+      return;
+    }
+
+    const res = reportarIncidenciaRecoleccionOficina({
+      id: recIncidenciaTarget.id,
+      motivo: recIncidenciaMotivo,
+      detalle: recIncidenciaDetalle,
+      reprogramar: recIncidenciaReprogramar,
+      origen: 'LOGISTICA'
+    });
+
+    if (res.ok) {
+      setRecIncidenciaModalOpen(false);
+      Swal.fire({
+        icon: 'success',
+        title: 'Incidencia Registrada',
+        text: recIncidenciaReprogramar
+          ? `Recolección ${recIncidenciaTarget.id} marcada como REPROGRAMAR POR INCIDENCIA.`
+          : `Incidencia guardada en la recolección ${recIncidenciaTarget.id}.`,
+        timer: 1800,
+        showConfirmButton: false,
+        background: '#0d1b2a',
+        color: '#fff'
+      });
+    } else {
+      Swal.fire({
+        icon: 'error',
+        title: 'Error',
+        text: res.msg || 'No se pudo guardar la incidencia.',
+        background: '#0d1b2a',
+        color: '#fff'
+      });
+    }
   };
 
   const handleRecChangeDriver = (chofer: string, fecha?: string) => {
@@ -458,8 +521,14 @@ export const Logistica: React.FC = () => {
     e.preventDefault();
     if (!selectedRec) return;
 
-    if (editEstatusRec !== 'REVISADO' && (!editChoferRec || !editFechaRec)) {
-      alert('Chofer y Fecha para recolección son obligatorios para programar');
+    if (editEstatusRec !== 'REVISADO' && editEstatusRec !== 'REPROGRAMAR POR INCIDENCIA' && (!editChoferRec || !editFechaRec)) {
+      Swal.fire({
+        icon: 'warning',
+        title: 'Datos incompletos',
+        text: 'Chofer y Fecha para recolección son obligatorios para programar.',
+        background: '#0d1b2a',
+        color: '#fff'
+      });
       return;
     }
 
@@ -476,15 +545,21 @@ export const Logistica: React.FC = () => {
       setRecsModalOpen(false);
       Swal.fire({
         icon: 'success',
-        title: '¡Recolección Programada!',
-        text: `Asignado a chofer: ${editChoferRec}`,
+        title: '¡Recolección Actualizada!',
+        text: editChoferRec ? `Asignado a chofer: ${editChoferRec}` : `Estatus: ${editEstatusRec}`,
         timer: 1500,
         showConfirmButton: false,
         background: '#0d1b2a',
         color: '#f8fafc'
       });
     } else {
-      alert(res.msg || 'No se pudo guardar la recolección');
+      Swal.fire({
+        icon: 'error',
+        title: 'Error',
+        text: res.msg || 'No se pudo guardar la recolección',
+        background: '#0d1b2a',
+        color: '#fff'
+      });
     }
   };
 
@@ -1336,6 +1411,7 @@ export const Logistica: React.FC = () => {
                         r.estatus === 'REVISADO' ? 'bg-slate-850 text-slate-300 border border-slate-750' :
                         r.estatus === 'PROGRAMADO' ? 'bg-sky-950 text-sky-400 border border-sky-900' :
                         r.estatus === 'EN RUTA' ? 'bg-teal-950 text-teal-400 border border-teal-900 font-extrabold' :
+                        r.estatus === 'REPROGRAMAR POR INCIDENCIA' ? 'bg-rose-950 text-rose-400 border border-rose-800 font-extrabold' :
                         r.estatus === 'FINALIZADO' || r.estatus === 'RECOLECTADO' ? 'bg-emerald-950 text-emerald-400 border border-emerald-900' :
                         'bg-slate-800 text-slate-400 border border-slate-700'
                       }`}>
@@ -1380,6 +1456,34 @@ export const Logistica: React.FC = () => {
                       </div>
                     </div>
 
+                    {r.incidenciaMotivo && (
+                      <div className="bg-rose-950/30 border border-rose-800/70 rounded-lg p-2.5 text-[11px] space-y-1">
+                        <div className="flex items-center justify-between gap-2 text-rose-400">
+                          <span className="font-extrabold uppercase tracking-wider text-[9px] flex items-center gap-1">
+                            <AlertTriangle size={11} /> Incidencia en Recolección
+                          </span>
+                          {r.incidenciaFecha && (
+                            <span className="font-mono text-[9px] text-rose-300/80">{formatedDisplayDateTime(r.incidenciaFecha)}</span>
+                          )}
+                        </div>
+                        <p className="font-bold text-rose-200">{r.incidenciaMotivo}</p>
+                        {r.incidenciaDetalle && (
+                          <p className="text-rose-100/90 bg-slate-950/60 p-1.5 rounded italic whitespace-pre-wrap break-words">
+                            {r.incidenciaDetalle}
+                          </p>
+                        )}
+                        {(r.incidenciaReportadoPor || r.incidenciaChofer) && (
+                          <p className="text-[10px] text-rose-300/80">
+                            Reportó: <span className="font-semibold">
+                              {r.incidenciaReportadoPor === 'LOGISTICA' || r.incidenciaReportadoPor === 'ADMIN'
+                                ? `${r.incidenciaReportadoPor}${r.incidenciaChofer ? ` (Chofer: ${r.incidenciaChofer})` : ''}`
+                                : (r.incidenciaChofer || r.incidenciaReportadoPor)}
+                            </span>
+                          </p>
+                        )}
+                      </div>
+                    )}
+
                     {(r.fechaFinalizado || r.comentarioChofer) && (
                       <div className="bg-emerald-950/20 border border-emerald-900/30 rounded-lg p-2.5 text-[11px] space-y-1">
                         {r.fechaFinalizado && (
@@ -1406,6 +1510,16 @@ export const Logistica: React.FC = () => {
                       >
                         <Settings size={12} />
                         Asignar Chofer
+                      </button>
+
+                      <button
+                        type="button"
+                        onClick={() => handleOpenRecIncidencia(r)}
+                        title="Escribir o reportar incidencia ocurrida en la recolección"
+                        className="bg-rose-950/60 hover:bg-rose-800 border border-rose-800/80 text-rose-300 hover:text-white font-bold px-2.5 py-2 rounded-lg text-xs flex items-center gap-1 cursor-pointer transition whitespace-nowrap"
+                      >
+                        <AlertTriangle size={12} />
+                        Incidencia
                       </button>
 
                       {r.estatus !== 'FINALIZADO' && r.estatus !== 'RECOLECTADO' && (
@@ -1491,6 +1605,50 @@ export const Logistica: React.FC = () => {
                           }}
                           title="Ver Evidencias de Recolección (Chofer)"
                           className="p-2 bg-emerald-950 hover:bg-emerald-900 border border-emerald-900/60 text-emerald-400 rounded-lg transition cursor-pointer"
+                        >
+                          <Camera size={14} />
+                        </button>
+                      )}
+                      {r.incidenciaFotos && r.incidenciaFotos.length > 0 && (
+                        <button 
+                          onClick={() => {
+                            const pics = r.incidenciaFotos || [];
+                            Swal.fire({
+                              title: `Fotos de Incidencia: ${r.id}`,
+                              html: `
+                                <div class="space-y-3">
+                                  <p class="text-xs text-rose-300">Motivo: <strong>${r.incidenciaMotivo || ''}</strong></p>
+                                  <div class="grid grid-cols-2 gap-2 max-h-96 overflow-y-auto p-1">
+                                    ${pics.map((f, i) => `
+                                      <div class="relative border border-rose-900/60 rounded-lg overflow-hidden bg-slate-950 aspect-[4/3] group">
+                                        <img src="${f}" class="w-full h-full object-cover cursor-pointer hover:scale-105 transition duration-200" onclick="window.customShowFullPhoto('${f}')" />
+                                        <span class="absolute bottom-1 left-1 bg-slate-950/80 text-[9px] px-1.5 py-0.5 rounded text-rose-300 font-mono">#${i + 1}</span>
+                                      </div>
+                                    `).join('')}
+                                  </div>
+                                </div>
+                              `,
+                              background: '#0d1b2a',
+                              color: '#fff',
+                              confirmButtonColor: '#e11d48',
+                              confirmButtonText: 'Cerrar',
+                              didOpen: () => {
+                                (window as any).customShowFullPhoto = (src: string) => {
+                                  Swal.fire({
+                                    title: 'Foto de Incidencia Ampliada',
+                                    imageUrl: src,
+                                    imageAlt: 'Foto de Incidencia',
+                                    background: '#0d1b2a',
+                                    color: '#fff',
+                                    confirmButtonColor: '#e11d48',
+                                    confirmButtonText: 'Atrás'
+                                  });
+                                };
+                              }
+                            });
+                          }}
+                          title="Ver Fotos de Incidencia (Chofer)"
+                          className="p-2 bg-rose-950 hover:bg-rose-900 border border-rose-800/70 text-rose-400 rounded-lg transition cursor-pointer"
                         >
                           <Camera size={14} />
                         </button>
@@ -1778,12 +1936,24 @@ export const Logistica: React.FC = () => {
 
             <form onSubmit={handleRecSave} className="flex flex-col flex-1 min-h-0">
               <div className="p-4 sm:p-6 space-y-3.5 sm:space-y-4 overflow-y-auto flex-1 min-h-0">
+                {selectedRec.incidenciaMotivo && (
+                  <div className="bg-rose-950/40 border border-rose-800/70 rounded-xl p-3 text-xs space-y-1 break-words">
+                    <div className="flex items-center gap-1.5 text-rose-400 font-extrabold uppercase text-[10px] tracking-wider">
+                      <AlertTriangle size={13} /> Incidencia Previa Reportada
+                    </div>
+                    <p className="text-rose-200 font-bold">{selectedRec.incidenciaMotivo}</p>
+                    {selectedRec.incidenciaDetalle && (
+                      <p className="text-rose-100/90 text-[11px] italic">{selectedRec.incidenciaDetalle}</p>
+                    )}
+                  </div>
+                )}
+
                 <div className="min-w-0">
                   <label className="block text-xs font-bold text-slate-400 uppercase tracking-wide mb-1.5">Chofer Asignado</label>
                   <select 
                     value={editChoferRec}
                     onChange={(e) => handleRecChangeDriver(e.target.value)}
-                    required
+                    required={editEstatusRec !== 'REVISADO' && editEstatusRec !== 'REPROGRAMAR POR INCIDENCIA'}
                     className="w-full min-w-0 bg-slate-900 border border-slate-700 text-slate-100 rounded-lg text-base sm:text-xs p-2.5 focus:outline-none focus:border-teal-500"
                   >
                     <option value="">Seleccione...</option>
@@ -1800,7 +1970,7 @@ export const Logistica: React.FC = () => {
                       type="date" 
                       value={editFechaRec}
                       onChange={(e) => handleRecChangeDriver(editChoferRec, e.target.value)}
-                      required
+                      required={editEstatusRec !== 'REVISADO' && editEstatusRec !== 'REPROGRAMAR POR INCIDENCIA'}
                       onClick={(e) => { try { (e.currentTarget as any).showPicker?.(); } catch (err) {} }}
                       onFocus={(e) => { try { (e.currentTarget as any).showPicker?.(); } catch (err) {} }}
                       className="w-full min-w-0 max-w-full appearance-none bg-slate-900 border border-slate-700 text-slate-100 rounded-lg text-base sm:text-xs p-2.5 focus:outline-none focus:border-teal-500 cursor-pointer"
@@ -1817,6 +1987,7 @@ export const Logistica: React.FC = () => {
                     >
                       <option value="REVISADO">REVISADO</option>
                       <option value="PROGRAMADO">PROGRAMADO</option>
+                      <option value="REPROGRAMAR POR INCIDENCIA">REPROGRAMAR POR INCIDENCIA</option>
                     </select>
                   </div>
                 </div>
@@ -2376,6 +2547,111 @@ export const Logistica: React.FC = () => {
                   className="px-5 py-2.5 rounded-xl bg-rose-600 hover:bg-rose-500 text-white text-xs font-bold uppercase tracking-wider cursor-pointer transition shadow"
                 >
                   Enviar a Corrección
+                </button>
+              </div>
+            </form>
+          </div>
+        </div>,
+        document.body
+      )}
+
+      {/* MODAL: REPORTAR INCIDENCIA EN RECOLECCIÓN (LOGÍSTICA) */}
+      {recIncidenciaModalOpen && recIncidenciaTarget && createPortal(
+        <div
+          onClick={(e) => { if (e.target === e.currentTarget) setRecIncidenciaModalOpen(false); }}
+          className="fixed inset-0 z-[100] flex justify-center items-center bg-black/70 backdrop-blur-sm p-2.5 sm:p-4 cursor-pointer"
+        >
+          <div className="bg-slate-900 border border-rose-800/70 rounded-2xl w-full max-w-lg shadow-2xl cursor-default overflow-hidden flex flex-col max-h-[calc(100dvh-1.25rem)] sm:max-h-[90dvh]">
+            <div className="flex justify-between items-center gap-3 px-4 py-3.5 sm:px-5 sm:py-4 border-b border-slate-800 shrink-0 bg-rose-950/25">
+              <div className="min-w-0">
+                <h2 className="text-rose-200 font-bold text-sm tracking-wider uppercase flex items-center gap-2 truncate">
+                  <AlertTriangle size={16} className="text-rose-400 shrink-0" />
+                  <span className="truncate">Incidencia en Recolección · {recIncidenciaTarget.id}</span>
+                </h2>
+                <p className="text-[11px] text-slate-400 mt-0.5 truncate">
+                  Proveedor: <strong className="text-amber-300">{recIncidenciaTarget.proveedor}</strong>
+                  {recIncidenciaTarget.chofer ? <> · Chofer: <strong className="text-slate-200">{recIncidenciaTarget.chofer}</strong></> : null}
+                </p>
+              </div>
+              <button type="button" onClick={() => setRecIncidenciaModalOpen(false)} className="text-slate-400 hover:text-slate-100 p-1 shrink-0 cursor-pointer"><X size={20} /></button>
+            </div>
+
+            <form onSubmit={handleSaveRecIncidencia} className="flex flex-col flex-1 min-h-0">
+              <div className="p-4 sm:p-6 space-y-3.5 sm:space-y-4 overflow-y-auto flex-1 min-h-0">
+                <div className="bg-slate-950/60 border border-slate-800 rounded-xl p-3 text-xs space-y-1 text-slate-300 break-words">
+                  <p><span className="text-slate-500 font-semibold">Material:</span> <span className="text-slate-100">{recIncidenciaTarget.material || 'Sin detalle'}</span></p>
+                  <p><span className="text-slate-500 font-semibold">Dirección:</span> <span className="text-slate-200">{recIncidenciaTarget.direccion || 'Sin dirección'}</span></p>
+                </div>
+
+                <div>
+                  <label className="block text-[10px] font-bold text-slate-400 uppercase tracking-widest mb-2">
+                    Motivo de la Incidencia
+                  </label>
+                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
+                    {[
+                      'Material retrasado o sin stock con proveedor',
+                      'Proveedor cerrado o sin quien entregue',
+                      'Material incompleto o dañado al recolectar',
+                      'Falta factura, orden o autorización',
+                      'Cambio de fecha o horario con proveedor',
+                      'Otra incidencia en recolección'
+                    ].map((opcion) => (
+                      <button
+                        key={opcion}
+                        type="button"
+                        onClick={() => setRecIncidenciaMotivo(opcion)}
+                        className={`text-left text-xs font-semibold px-3 py-2.5 rounded-lg border transition cursor-pointer ${
+                          recIncidenciaMotivo === opcion
+                            ? 'bg-rose-950/70 border-rose-500 text-rose-200'
+                            : 'bg-slate-950/60 border-slate-800 text-slate-300 hover:border-slate-700'
+                        }`}
+                      >
+                        {opcion}
+                      </button>
+                    ))}
+                  </div>
+                </div>
+
+                <div className="min-w-0">
+                  <label className="block text-[10px] font-bold text-slate-400 uppercase tracking-widest mb-1.5">
+                    Comentarios / Detalle de la Incidencia <span className="text-rose-400">*</span>
+                  </label>
+                  <textarea
+                    value={recIncidenciaDetalle}
+                    onChange={(e) => setRecIncidenciaDetalle(e.target.value)}
+                    rows={3}
+                    required
+                    placeholder="Ej: Proveedor indicó que el pedido estará listo hasta mañana después de las 12:00 pm / faltaron 2 cajas..."
+                    className="w-full min-w-0 bg-slate-950 border border-slate-700 focus:border-rose-500 text-slate-100 rounded-xl p-3 text-base sm:text-xs focus:outline-none"
+                  />
+                </div>
+
+                <label className="flex items-start gap-2.5 bg-slate-950/50 border border-slate-800 rounded-xl p-3 cursor-pointer">
+                  <input
+                    type="checkbox"
+                    checked={recIncidenciaReprogramar}
+                    onChange={(e) => setRecIncidenciaReprogramar(e.target.checked)}
+                    className="mt-0.5 w-4 h-4 accent-rose-500 rounded cursor-pointer shrink-0"
+                  />
+                  <span className="text-xs text-slate-300 leading-relaxed">
+                    Cambiar estatus a <strong className="text-rose-300">REPROGRAMAR POR INCIDENCIA</strong> (libera la parada actual del chofer hasta asignar nueva fecha).
+                  </span>
+                </label>
+              </div>
+
+              <div className="flex justify-end gap-2 px-4 py-3.5 sm:px-6 sm:py-4 border-t border-slate-800 bg-slate-900/95 shrink-0">
+                <button
+                  type="button"
+                  onClick={() => setRecIncidenciaModalOpen(false)}
+                  className="px-4 py-2.5 rounded-xl bg-slate-800 hover:bg-slate-700 text-slate-300 text-xs font-bold uppercase cursor-pointer transition"
+                >
+                  Cancelar
+                </button>
+                <button
+                  type="submit"
+                  className="px-5 py-2.5 rounded-xl bg-rose-600 hover:bg-rose-500 text-white text-xs font-bold uppercase tracking-wider cursor-pointer transition shadow"
+                >
+                  Guardar Incidencia
                 </button>
               </div>
             </form>

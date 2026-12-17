@@ -116,7 +116,7 @@ export const Admin: React.FC = () => {
   ).size;
 
   const pendingRecsCount = recolecciones.filter(r => 
-    ["SOLICITADO", "PROGRAMADO", "REVISADO", "EN RUTA", "PENDIENTE"].includes(r.estatus.toUpperCase())
+    ["SOLICITADO", "PROGRAMADO", "REVISADO", "EN RUTA", "PENDIENTE", "REPROGRAMAR POR INCIDENCIA"].includes(r.estatus.toUpperCase())
   ).length;
 
   const filterPedidos = filtroEstatus 
@@ -1073,6 +1073,41 @@ export const Admin: React.FC = () => {
                         <span className="pill orange text-[10px] font-bold"><Plus size={10} /> Parada #{r.orden}</span>
                       )}
                     </div>
+
+                    {r.incidenciaMotivo && (
+                      <div className="bg-rose-950/30 border border-rose-800/70 rounded-lg p-2.5 text-[11px] space-y-1">
+                        <div className="flex items-center justify-between gap-2 text-rose-400">
+                          <span className="font-extrabold uppercase tracking-wider text-[9px] flex items-center gap-1">
+                            <AlertTriangle size={11} /> Incidencia en Recolección
+                          </span>
+                          {r.incidenciaFecha && (
+                            <span className="font-mono text-[9px] text-rose-300/80">{formatedDisplayDateTime(r.incidenciaFecha)}</span>
+                          )}
+                        </div>
+                        <p className="font-bold text-rose-200">{r.incidenciaMotivo}</p>
+                        {r.incidenciaDetalle && (
+                          <p className="text-rose-100/90 bg-slate-950/60 p-1.5 rounded italic whitespace-pre-wrap break-words">
+                            {r.incidenciaDetalle}
+                          </p>
+                        )}
+                        {(r.incidenciaReportadoPor || r.incidenciaChofer) && (
+                          <p className="text-[10px] text-rose-300/80">
+                            Reportó: <span className="font-semibold">
+                              {r.incidenciaReportadoPor === 'LOGISTICA' || r.incidenciaReportadoPor === 'ADMIN'
+                                ? `${r.incidenciaReportadoPor}${r.incidenciaChofer ? ` (Chofer: ${r.incidenciaChofer})` : ''}`
+                                : (r.incidenciaChofer || r.incidenciaReportadoPor)}
+                            </span>
+                          </p>
+                        )}
+                      </div>
+                    )}
+
+                    {r.comentarioChofer && (
+                      <div className="bg-emerald-950/20 border border-emerald-900/30 rounded-lg p-2.5 text-[11px] text-teal-300">
+                        <span className="font-bold uppercase tracking-wider text-[8px] text-slate-400 block mb-0.5">Comentarios Cierre:</span>
+                        <span className="italic leading-relaxed block bg-slate-900/40 p-1.5 rounded">{r.comentarioChofer}</span>
+                      </div>
+                    )}
                   </div>
 
                   <div className="flex justify-between items-center gap-2 pt-4 border-t border-slate-800/85 mt-4">
@@ -1144,6 +1179,50 @@ export const Admin: React.FC = () => {
                           }}
                           title="Ver Evidencias de Recolección (Chofer)"
                           className="p-2 bg-emerald-950 hover:bg-emerald-900 border border-emerald-900/60 text-emerald-400 rounded-lg transition cursor-pointer"
+                        >
+                          <Camera size={14} />
+                        </button>
+                      )}
+                      {r.incidenciaFotos && r.incidenciaFotos.length > 0 && (
+                        <button 
+                          onClick={() => {
+                            const pics = r.incidenciaFotos || [];
+                            Swal.fire({
+                              title: `Fotos de Incidencia: ${r.id}`,
+                              html: `
+                                <div class="space-y-3">
+                                  <p class="text-xs text-rose-300">Motivo: <strong>${r.incidenciaMotivo || ''}</strong></p>
+                                  <div class="grid grid-cols-2 gap-2 max-h-96 overflow-y-auto p-1">
+                                    ${pics.map((f, i) => `
+                                      <div class="relative border border-rose-900/60 rounded-lg overflow-hidden bg-slate-950 aspect-[4/3] group">
+                                        <img src="${f}" class="w-full h-full object-cover cursor-pointer hover:scale-105 transition duration-200" onclick="window.customShowFullPhoto('${f}')" />
+                                        <span class="absolute bottom-1 left-1 bg-slate-950/80 text-[9px] px-1.5 py-0.5 rounded text-rose-300 font-mono">#${i + 1}</span>
+                                      </div>
+                                    `).join('')}
+                                  </div>
+                                </div>
+                              `,
+                              background: '#0d1b2a',
+                              color: '#fff',
+                              confirmButtonColor: '#e11d48',
+                              confirmButtonText: 'Cerrar',
+                              didOpen: () => {
+                                (window as any).customShowFullPhoto = (src: string) => {
+                                  Swal.fire({
+                                    title: 'Foto de Incidencia Ampliada',
+                                    imageUrl: src,
+                                    imageAlt: 'Foto de Incidencia',
+                                    background: '#0d1b2a',
+                                    color: '#fff',
+                                    confirmButtonColor: '#e11d48',
+                                    confirmButtonText: 'Atrás'
+                                  });
+                                };
+                              }
+                            });
+                          }}
+                          title="Ver Fotos de Incidencia (Chofer)"
+                          className="p-2 bg-rose-950 hover:bg-rose-900 border border-rose-800/70 text-rose-400 rounded-lg transition cursor-pointer"
                         >
                           <Camera size={14} />
                         </button>
@@ -2462,6 +2541,25 @@ export const Admin: React.FC = () => {
                       <p className="bg-slate-950 border border-slate-850 p-3 rounded-lg text-xs text-emerald-400 font-bold font-mono">📅 {selectedHistItem.item.fechaReal || '—'}</p>
                     </div>
                   </div>
+
+                  {selectedHistItem.item.incidenciaMotivo && (
+                    <div className="bg-rose-950/30 border border-rose-800/70 p-4 rounded-xl space-y-1.5">
+                      <span className="block text-[10px] uppercase font-bold text-rose-400 tracking-wider">Historial de Incidencia Reportada</span>
+                      <p className="text-xs font-bold text-rose-200">{selectedHistItem.item.incidenciaMotivo}</p>
+                      {selectedHistItem.item.incidenciaDetalle && (
+                        <p className="text-xs text-rose-100/90 italic">{selectedHistItem.item.incidenciaDetalle}</p>
+                      )}
+                      {(selectedHistItem.item.incidenciaReportadoPor || selectedHistItem.item.incidenciaChofer) && (
+                        <p className="text-[10px] text-rose-300/80">
+                          Reportó: <span className="font-semibold">
+                            {selectedHistItem.item.incidenciaReportadoPor === 'LOGISTICA' || selectedHistItem.item.incidenciaReportadoPor === 'ADMIN'
+                              ? `${selectedHistItem.item.incidenciaReportadoPor}${selectedHistItem.item.incidenciaChofer ? ` (Chofer: ${selectedHistItem.item.incidenciaChofer})` : ''}`
+                              : (selectedHistItem.item.incidenciaChofer || selectedHistItem.item.incidenciaReportadoPor)}
+                          </span>
+                        </p>
+                      )}
+                    </div>
+                  )}
                 </div>
               )}
 
@@ -2590,5 +2688,6 @@ const badgeRec = (est: string) => {
   if (e === 'PROGRAMADO') return <span className={`${base} bg-sky-950 text-sky-400 border-sky-900`}>{est}</span>;
   if (e === 'RECOLECTADO' || e === 'FINALIZADO') return <span className={`${base} bg-emerald-950 text-emerald-400 border-emerald-900`}>{est}</span>;
   if (e === 'EN RUTA') return <span className={`${base} bg-teal-950 text-teal-400 border-teal-900`}>{est}</span>;
+  if (e === 'REPROGRAMAR POR INCIDENCIA') return <span className={`${base} bg-rose-950 text-rose-400 border-rose-800`}>{est}</span>;
   return <span className={`${base} bg-slate-850 text-slate-400 border-slate-750`}>{est}</span>;
 };

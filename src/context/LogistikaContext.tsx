@@ -214,6 +214,7 @@ interface LogistikaContextType {
   asignarPaqueteriaPedido: (p: { ticket: string; paqueteriaNombre: string; paqueteriaCosto: number; paqueteriaGuia?: string; fechaEnvio: string; estatus: 'EN PAQUETERÍA' | 'PROGRAMADO' | 'FINALIZADO'; obs?: string }) => { ok: boolean; msg?: string };
   finalizarPedidoOficina: (p: { ticket: string; receptor?: string; comentario?: string; origen?: 'LOGISTICA' | 'ADMIN' }) => { ok: boolean; msg?: string };
   finalizarRecoleccionOficina: (p: { id: string; comentario?: string; origen?: 'LOGISTICA' | 'ADMIN' }) => { ok: boolean; msg?: string };
+  reportarIncidenciaRecoleccionOficina: (p: { id: string; motivo: string; detalle?: string; reprogramar?: boolean; origen?: 'LOGISTICA' | 'ADMIN' }) => { ok: boolean; msg?: string };
   reportarErrorCapturaPedido: (p: { ticket: string; motivo: string; detalle?: string; origen?: 'LOGISTICA' | 'ADMIN' }) => { ok: boolean; msg?: string };
   
   obtenerSiguienteOrdenGlobal: (chofer: string, fecha: string) => number;
@@ -1760,6 +1761,99 @@ export const LogistikaProvider: React.FC<{ children: React.ReactNode }> = ({ chi
     }
   };
 
+  const reportarIncidenciaRecoleccionOficina = (p: {
+    id: string;
+    motivo: string;
+    detalle?: string;
+    reprogramar?: boolean;
+    origen?: 'LOGISTICA' | 'ADMIN';
+  }): { ok: boolean; msg?: string } => {
+    try {
+      const updatedPedidos = [...pedidos];
+      const updatedRecs = [...recolecciones];
+      const idx = updatedRecs.findIndex(x => x.id.toUpperCase() === p.id.trim().toUpperCase());
+      if (idx === -1) {
+        return { ok: false, msg: 'No se encontró la recolección.' };
+      }
+
+      const viejo = updatedRecs[idx];
+      const shouldReprogramar = p.reprogramar !== false;
+      const wasProgrammedDriver = String(viejo.estatus || '').toUpperCase() === 'PROGRAMADO' && Boolean((viejo.chofer || '').trim());
+      const ahora = getMexicoCityDateTimeStr();
+
+      updatedRecs[idx] = {
+        ...viejo,
+        estatus: shouldReprogramar ? 'REPROGRAMAR POR INCIDENCIA' : viejo.estatus,
+        orden: shouldReprogramar ? null : viejo.orden,
+        incidenciaMotivo: (p.motivo || 'Incidencia en recolección').trim(),
+        incidenciaDetalle: (p.detalle || '').trim(),
+        incidenciaFecha: ahora,
+        incidenciaChofer: viejo.chofer || '',
+        incidenciaReportadoPor: p.origen || 'LOGISTICA'
+      };
+
+      if (shouldReprogramar && wasProgrammedDriver) {
+        const oldChoferKey = (viejo.chofer || '').trim().toUpperCase();
+        const oldTargetDate = normalizarFecha(viejo.fechaReal || viejo.fechaDisponible || '');
+        const oldGroupItems: Array<{ id: string; hoja: 'ENTREGAS' | 'RECOLECCIONES'; ordenActual: number | null }> = [];
+
+        updatedPedidos.forEach(x => {
+          if (String(x.chofer || '').trim().toUpperCase() === oldChoferKey &&
+              normalizarFecha(x.dateenv || '') === oldTargetDate &&
+              String(x.estatus).toUpperCase() === 'PROGRAMADO') {
+            oldGroupItems.push({ id: x.ticket, hoja: 'ENTREGAS', ordenActual: x.orden ?? null });
+          }
+        });
+        updatedRecs.forEach(x => {
+          const rDate = x.fechaReal || x.fechaDisponible || '';
+          if (x.id !== viejo.id &&
+              String(x.chofer || '').trim().toUpperCase() === oldChoferKey &&
+              normalizarFecha(rDate) === oldTargetDate &&
+              String(x.estatus).toUpperCase() === 'PROGRAMADO') {
+            oldGroupItems.push({ id: x.id, hoja: 'RECOLECCIONES', ordenActual: x.orden ?? null });
+          }
+        });
+
+        oldGroupItems.sort((a, b) => {
+          if (a.ordenActual === null) return 1;
+          if (b.ordenActual === null) return -1;
+          return a.ordenActual - b.ordenActual;
+        });
+
+        oldGroupItems.forEach((x, index) => {
+          const nuevoSec = index + 1;
+          if (x.hoja === 'ENTREGAS') {
+            const pIdx = updatedPedidos.findIndex(item => item.ticket === x.id);
+            if (pIdx >= 0) updatedPedidos[pIdx] = { ...updatedPedidos[pIdx], orden: nuevoSec };
+          } else {
+            const rIdx = updatedRecs.findIndex(item => item.id === x.id);
+            if (rIdx >= 0) updatedRecs[rIdx] = { ...updatedRecs[rIdx], orden: nuevoSec };
+          }
+        });
+      }
+
+      setPedidos(updatedPedidos);
+      setRecolecciones(updatedRecs);
+      syncListsToFirestore(updatedPedidos, updatedRecs);
+      setDoc(doc(db, 'recolecciones', updatedRecs[idx].id), cleanPayload(updatedRecs[idx]))
+        .catch(e => handleFirestoreError(e, OperationType.WRITE, `recolecciones/${updatedRecs[idx].id}`));
+
+      const actor = viejo.chofer || p.origen || 'LOGISTICA';
+      const logId = `${updatedRecs[idx].id}_${actor}_incidencia_oficina`;
+      setDoc(doc(db, 'logs', logId), {
+        ticketId: updatedRecs[idx].id,
+        chofer: actor,
+        horaIncidencia: ahora,
+        incidenciaMotivo: updatedRecs[idx].incidenciaMotivo || '',
+        incidenciaDetalle: updatedRecs[idx].incidenciaDetalle || ''
+      }).catch(e => handleFirestoreError(e, OperationType.WRITE, `logs/${logId}`));
+
+      return { ok: true };
+    } catch (e: any) {
+      return { ok: false, msg: e?.message || 'Error al reportar incidencia de recolección.' };
+    }
+  };
+
   const obtenerTareasChofer = (nombre: string): Array<any> => {
     const res: any[] = [];
     const nombreB = nombre.trim().toLowerCase();
@@ -1819,13 +1913,14 @@ export const LogistikaProvider: React.FC<{ children: React.ReactNode }> = ({ chi
       const esFechaHoy = fechaNorm === todayStr;
       const esActivoTransito = (estatusR === 'EN RUTA' || (estatusR === 'PROGRAMADO' && (!fechaNorm || fechaNorm <= todayStr)));
 
-      if (choferR === nombreB && estatusR !== 'FINALIZADO' && estatusR !== 'RECOLECTADO' && (esFechaHoy || esActivoTransito)) {
+      if (choferR === nombreB && estatusR !== 'FINALIZADO' && estatusR !== 'RECOLECTADO' && estatusR !== 'REPROGRAMAR POR INCIDENCIA' && (esFechaHoy || esActivoTransito)) {
         res.push({
           id: r.id,
           cliente: r.proveedor,
           telefono: '',
           direccion: r.direccion,
           referencia: r.referencias,
+          material: r.material,
           estatus: estatus,
           tipo: 'Recolección',
           hoja: 'DB_RECOLECCIONES',
@@ -1870,6 +1965,7 @@ export const LogistikaProvider: React.FC<{ children: React.ReactNode }> = ({ chi
               updateObj.incidenciaDetalle = d.incidenciaDetalle ? d.incidenciaDetalle.trim() : '';
               updateObj.incidenciaFecha = ahora;
               updateObj.incidenciaChofer = d.chofer;
+              updateObj.incidenciaReportadoPor = 'CHOFER';
               if (d.fotos && d.fotos.length > 0) {
                 updateObj.incidenciaFotos = d.fotos;
               }
@@ -1897,13 +1993,23 @@ export const LogistikaProvider: React.FC<{ children: React.ReactNode }> = ({ chi
             if (nuevoEstUpper === 'FINALIZADO' || nuevoEstUpper === 'RECOLECTADO') {
               updateObj.fechaFinalizado = ahora;
             }
+            if (nuevoEstUpper === 'REPROGRAMAR POR INCIDENCIA') {
+              updateObj.orden = null;
+              updateObj.incidenciaMotivo = d.incidenciaMotivo || '';
+              updateObj.incidenciaDetalle = d.incidenciaDetalle ? d.incidenciaDetalle.trim() : '';
+              updateObj.incidenciaFecha = ahora;
+              updateObj.incidenciaChofer = d.chofer;
+              updateObj.incidenciaReportadoPor = 'CHOFER';
+              if (d.fotos && d.fotos.length > 0) {
+                updateObj.incidenciaFotos = d.fotos;
+              }
+            } else if (d.fotos && d.fotos.length > 0) {
+              updateObj.fotos = d.fotos;
+            }
             if (d.comentarioChofer && d.comentarioChofer.trim() !== '') {
               updateObj.comentarioChofer = d.comentarioChofer.trim();
             }
-            if (d.fotos && d.fotos.length > 0) {
-              updateObj.fotos = d.fotos;
-            }
-            setDoc(docRef, updateObj).catch(e => handleFirestoreError(e, OperationType.WRITE, `recolecciones/${d.id}`));
+            setDoc(docRef, cleanPayload(updateObj)).catch(e => handleFirestoreError(e, OperationType.WRITE, `recolecciones/${d.id}`));
           }
         });
       }
@@ -2983,6 +3089,7 @@ export const LogistikaProvider: React.FC<{ children: React.ReactNode }> = ({ chi
       asignarPaqueteriaPedido,
       finalizarPedidoOficina,
       finalizarRecoleccionOficina,
+      reportarIncidenciaRecoleccionOficina,
       reportarErrorCapturaPedido,
       
       obtenerSiguienteOrdenGlobal,

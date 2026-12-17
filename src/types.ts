@@ -59,7 +59,7 @@ export interface Recoleccion {
   fechaDisponible: string; // Col G (yyyy-MM-dd)
   chofer?: string; // Col H
   fechaReal?: string; // Col I
-  estatus: 'SOLICITADO' | 'PENDIENTE' | 'REVISADO' | 'PROGRAMADO' | 'EN RUTA' | 'RECOLECTADO' | 'FINALIZADO'; // Col J
+  estatus: 'SOLICITADO' | 'PENDIENTE' | 'REVISADO' | 'PROGRAMADO' | 'EN RUTA' | 'RECOLECTADO' | 'FINALIZADO' | 'REPROGRAMAR POR INCIDENCIA'; // Col J
   fechaAlta?: string; // Col K
   orden?: number | null; // Col L
   lat?: number | string; // Col M
@@ -69,6 +69,12 @@ export interface Recoleccion {
   fechaFinalizado?: string;
   captura?: string; // Screenshot capture file (base64)
   comentarioChofer?: string; // Driver final comments
+  incidenciaMotivo?: string; // Incidence reason reported by driver or logistics
+  incidenciaDetalle?: string; // Detailed incidence comments
+  incidenciaFecha?: string; // Timestamp when incidence was reported
+  incidenciaChofer?: string; // Driver associated with incidence
+  incidenciaReportadoPor?: string; // CHOFER | LOGISTICA | ADMIN
+  incidenciaFotos?: string[]; // Optional photo evidence attached to incidence
 }
 
 export interface KilometrajeRegistro {

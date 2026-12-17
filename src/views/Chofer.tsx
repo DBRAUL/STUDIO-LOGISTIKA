@@ -10,10 +10,17 @@ import Swal from 'sweetalert2';
 import { compressBase64Image } from '../lib/imageCompressor';
 import { SignaturePad } from '../components/SignaturePad';
 
-const INCIDENCIA_OPCIONES = [
+const INCIDENCIA_OPCIONES_ENTREGA = [
   'No hay quien reciba Materiales.',
   'Entrega Incompleta.',
   'Material Dañado.',
+  'Otros'
+] as const;
+
+const INCIDENCIA_OPCIONES_RECOLECCION = [
+  'Material no listo o incompleto en proveedor.',
+  'Proveedor cerrado o sin quien entregue.',
+  'Material dañado o incorrecto.',
   'Otros'
 ] as const;
 
@@ -269,10 +276,11 @@ export const Chofer: React.FC<{ lockedDriver?: string }> = ({ lockedDriver }) =>
         Swal.fire({
           icon: 'warning',
           title: 'Límite alcanzado',
-          text: 'Solo se pueden agregar hasta 5 fotografías de la entrega.',
+          text: 'Solo se pueden agregar hasta 5 fotografías de evidencia.',
           background: '#0d1b2a',
           color: '#fff'
         });
+        e.target.value = '';
         return;
       }
       const reader = new FileReader();
@@ -287,6 +295,7 @@ export const Chofer: React.FC<{ lockedDriver?: string }> = ({ lockedDriver }) =>
         }
       };
       reader.readAsDataURL(file);
+      e.target.value = '';
     }
   };
 
@@ -333,8 +342,10 @@ export const Chofer: React.FC<{ lockedDriver?: string }> = ({ lockedDriver }) =>
 
       Swal.fire({
         icon: 'info',
-        title: 'Entrega Resguardada',
-        text: 'Sin señal de internet. Esta entrega se guardó localmente de forma segura. Recuerda darle al botón Sincronizar al recuperar señal.',
+        title: isEntrega ? 'Entrega Resguardada' : 'Recolección Resguardada',
+        text: isEntrega
+          ? 'Sin señal de internet. Esta entrega se guardó localmente de forma segura. Recuerda darle al botón Sincronizar al recuperar señal.'
+          : 'Sin señal de internet. Esta recolección se guardó localmente de forma segura. Recuerda darle al botón Sincronizar al recuperar señal.',
         background: '#0d1b2a',
         color: '#fff'
       });
@@ -356,7 +367,7 @@ export const Chofer: React.FC<{ lockedDriver?: string }> = ({ lockedDriver }) =>
 
       Swal.fire({
         icon: 'success',
-        title: '¡Entrega Completada!',
+        title: isEntrega ? '¡Entrega Completada!' : '¡Recolección Completada!',
         text: 'Registrado en base de datos central.',
         timer: 1500,
         showConfirmButton: false,
@@ -392,6 +403,7 @@ export const Chofer: React.FC<{ lockedDriver?: string }> = ({ lockedDriver }) =>
           background: '#0d1b2a',
           color: '#fff'
         });
+        e.target.value = '';
         return;
       }
       const reader = new FileReader();
@@ -406,6 +418,7 @@ export const Chofer: React.FC<{ lockedDriver?: string }> = ({ lockedDriver }) =>
         }
       };
       reader.readAsDataURL(file);
+      e.target.value = '';
     }
   };
 
@@ -442,7 +455,8 @@ export const Chofer: React.FC<{ lockedDriver?: string }> = ({ lockedDriver }) =>
       return;
     }
 
-    const detalleFinal = incidenciaMotivo === 'Otros' ? incidenciaDetalle.trim() : '';
+    const detalleFinal = incidenciaDetalle.trim();
+    const isEntrega = task.tipo === 'Entrega';
 
     if (offlineSimulated) {
       guardarLocalPendiente({
@@ -480,7 +494,9 @@ export const Chofer: React.FC<{ lockedDriver?: string }> = ({ lockedDriver }) =>
       Swal.fire({
         icon: 'success',
         title: 'Incidencia Reportada',
-        text: 'El pedido pasó a estatus REPROGRAMAR POR INCIDENCIA para que Logística le asigne nueva fecha.',
+        text: isEntrega
+          ? 'El pedido pasó a estatus REPROGRAMAR POR INCIDENCIA para que Logística le asigne nueva fecha.'
+          : 'La recolección pasó a estatus REPROGRAMAR POR INCIDENCIA para que Logística le dé seguimiento.',
         timer: 2000,
         showConfirmButton: false,
         background: '#0d1b2a',
@@ -639,8 +655,19 @@ export const Chofer: React.FC<{ lockedDriver?: string }> = ({ lockedDriver }) =>
                   </div>
 
                   {/* Operational driver instructions and logistics/compras fields */}
-                  {(t.obs || t.obsLogistica || t.comprasObs || t.comprasUbic) && (
+                  {(t.material || t.obs || t.obsLogistica || t.comprasObs || t.comprasUbic) && (
                     <div className="bg-slate-950/40 border border-slate-800/80 rounded-xl p-3.5 space-y-3.5 text-xs">
+                      {!esEntrega && t.material && (
+                        <div className="space-y-1">
+                          <span className="block text-[10px] uppercase font-extrabold tracking-wider text-amber-400">
+                            📦 Material a Recolectar
+                          </span>
+                          <p className="text-slate-200 font-medium bg-slate-900 border border-slate-800/50 rounded-lg px-2.5 py-1.5 whitespace-pre-wrap break-words leading-relaxed">
+                            {t.material}
+                          </p>
+                        </div>
+                      )}
+
                       {t.obs && (
                         <div className="space-y-1">
                           <span className="block text-[10px] uppercase font-extrabold tracking-wider text-rose-455">
@@ -716,32 +743,22 @@ export const Chofer: React.FC<{ lockedDriver?: string }> = ({ lockedDriver }) =>
 
                   {/* Actions buttons */}
                   {enRuta ? (
-                    esEntrega ? (
-                      <div className="grid grid-cols-2 gap-2.5">
-                        <button 
-                          onClick={() => handleOpenFinalizar(t)}
-                          className="w-full bg-amber-600 hover:bg-amber-500 text-white font-bold py-3.5 px-2 rounded-xl text-[11px] uppercase tracking-wider transition shadow shadow-amber-950 cursor-pointer flex items-center justify-center gap-1.5"
-                        >
-                          <CheckCircle size={15} className="shrink-0" />
-                          <span>Finalizar Entrega</span>
-                        </button>
-                        <button 
-                          onClick={() => handleOpenIncidencia(t)}
-                          className="w-full bg-rose-600 hover:bg-rose-500 text-white font-bold py-3.5 px-2 rounded-xl text-[11px] uppercase tracking-wider transition shadow shadow-rose-950 cursor-pointer flex items-center justify-center gap-1.5"
-                        >
-                          <AlertTriangle size={15} className="shrink-0" />
-                          <span>Reportar Incidencia</span>
-                        </button>
-                      </div>
-                    ) : (
+                    <div className="grid grid-cols-2 gap-2.5">
                       <button 
                         onClick={() => handleOpenFinalizar(t)}
-                        className="w-full bg-amber-600 hover:bg-amber-550 text-white font-bold py-3.5 rounded-xl text-xs uppercase tracking-widest transition shadow shadow-amber-950 cursor-pointer flex items-center justify-center gap-1.5"
+                        className="w-full bg-amber-600 hover:bg-amber-500 text-white font-bold py-3.5 px-2 rounded-xl text-[11px] uppercase tracking-wider transition shadow shadow-amber-950 cursor-pointer flex items-center justify-center gap-1.5"
                       >
-                        <CheckCircle size={15} />
-                        Finalizar Recolección
+                        <CheckCircle size={15} className="shrink-0" />
+                        <span>{esEntrega ? 'Finalizar Entrega' : 'Finalizar Recolección'}</span>
                       </button>
-                    )
+                      <button 
+                        onClick={() => handleOpenIncidencia(t)}
+                        className="w-full bg-rose-600 hover:bg-rose-500 text-white font-bold py-3.5 px-2 rounded-xl text-[11px] uppercase tracking-wider transition shadow shadow-rose-950 cursor-pointer flex items-center justify-center gap-1.5"
+                      >
+                        <AlertTriangle size={15} className="shrink-0" />
+                        <span>Reportar Incidencia</span>
+                      </button>
+                    </div>
                   ) : (
                     <button 
                       onClick={() => handleStartRoute(t)}
@@ -778,7 +795,9 @@ export const Chofer: React.FC<{ lockedDriver?: string }> = ({ lockedDriver }) =>
       </div>
 
       {/* FINALIZATION DETAILS FILLERS MODAL */}
-      {completionTicketId && (
+      {completionTicketId && (() => {
+        const completionIsEntrega = activeTaskList.find(t => t.id === completionTicketId)?.tipo === 'Entrega';
+        return (
         <div 
           onClick={(e) => { if (e.target === e.currentTarget) setCompletionTicketId(null); }}
           className="fixed inset-0 z-50 flex justify-center items-start bg-black/70 backdrop-blur-sm p-4 overflow-y-auto cursor-pointer"
@@ -786,7 +805,7 @@ export const Chofer: React.FC<{ lockedDriver?: string }> = ({ lockedDriver }) =>
           <div className="bg-slate-900 border border-slate-800 rounded-2xl w-full max-w-sm shadow-2xl p-5 mt-24 mb-8 md:my-8 cursor-default overflow-hidden flex flex-col max-h-[90vh]">
             <div className="flex justify-between items-center pb-3 border-b border-slate-800 mb-4 shrink-0">
               <h3 className="font-bold text-slate-100 text-xs uppercase tracking-widest text-teal-400">
-                Evidencia de Entrega: #{completionTicketId}
+                {completionIsEntrega ? 'Evidencia de Entrega:' : 'Evidencia de Recolección:'} #{completionTicketId}
               </h3>
               <button onClick={() => setCompletionTicketId(null)} className="text-slate-400 hover:text-slate-100">
                 <X size={18} />
@@ -794,7 +813,7 @@ export const Chofer: React.FC<{ lockedDriver?: string }> = ({ lockedDriver }) =>
             </div>
 
             <div className="space-y-4 overflow-y-auto flex-grow pr-1">
-              {activeTaskList.find(t => t.id === completionTicketId)?.tipo === 'Entrega' && (
+              {completionIsEntrega && (
                 <div>
                   <label className="block text-[10px] font-bold text-slate-400 uppercase tracking-widest mb-1.5">¿Quién Recibe el Material?</label>
                   <input 
@@ -811,7 +830,7 @@ export const Chofer: React.FC<{ lockedDriver?: string }> = ({ lockedDriver }) =>
               {/* Photo Evidence block */}
               <div>
                 <label className="block text-[10px] font-bold text-slate-400 uppercase tracking-widest mb-1.5">
-                  Captura Fotográfica de la Entrega
+                  {completionIsEntrega ? 'Captura Fotográfica de la Entrega' : 'Captura Fotográfica de lo Recolectado'}
                 </label>
                 
                 <div className="bg-slate-950 border border-dashed border-slate-800 rounded-xl p-4 flex flex-col gap-3">
@@ -879,10 +898,12 @@ export const Chofer: React.FC<{ lockedDriver?: string }> = ({ lockedDriver }) =>
 
               <div>
                 <label className="block text-[10px] font-bold text-slate-400 uppercase tracking-widest mb-1.5 font-sans">
-                  Comentarios o Anotaciones del Chofer
+                  {completionIsEntrega ? 'Comentarios o Anotaciones del Chofer' : 'Comentarios o Incidencias de la Recolección'}
                 </label>
                 <textarea 
-                  placeholder="Escribe aquí observaciones internas de carga o entrega (opcional)..."
+                  placeholder={completionIsEntrega
+                    ? 'Escribe aquí observaciones internas de carga o entrega (opcional)...'
+                    : 'Escribe aquí observaciones, bultos incompletos o incidencias al recolectar (opcional)...'}
                   value={comentarios}
                   onChange={(e) => setComentarios(e.target.value)}
                   rows={2}
@@ -890,7 +911,7 @@ export const Chofer: React.FC<{ lockedDriver?: string }> = ({ lockedDriver }) =>
                 />
               </div>
 
-              {activeTaskList.find(t => t.id === completionTicketId)?.tipo === 'Entrega' && (
+              {completionIsEntrega && (
                 <div className="mt-2 pt-4 border-t-2 border-teal-800/60 space-y-4">
                   <div className="bg-teal-950/40 border border-teal-800/70 rounded-xl p-3 space-y-1">
                     <div className="flex items-center justify-between gap-2">
@@ -986,10 +1007,15 @@ export const Chofer: React.FC<{ lockedDriver?: string }> = ({ lockedDriver }) =>
             </div>
           </div>
         </div>
-      )}
+        );
+      })()}
 
-      {/* DELIVERY INCIDENCE REPORT MODAL */}
-      {incidenciaTicketId && (
+      {/* DELIVERY / RECOLLECTION INCIDENCE REPORT MODAL */}
+      {incidenciaTicketId && (() => {
+        const incidenciaTask = activeTaskList.find(t => t.id === incidenciaTicketId);
+        const incidenciaIsEntrega = incidenciaTask?.tipo === 'Entrega';
+        const opcionesIncidencia = incidenciaIsEntrega ? INCIDENCIA_OPCIONES_ENTREGA : INCIDENCIA_OPCIONES_RECOLECCION;
+        return (
         <div 
           onClick={(e) => { if (e.target === e.currentTarget) setIncidenciaTicketId(null); }}
           className="fixed inset-0 z-50 flex justify-center items-start bg-black/75 backdrop-blur-sm p-4 overflow-y-auto cursor-pointer"
@@ -1007,7 +1033,10 @@ export const Chofer: React.FC<{ lockedDriver?: string }> = ({ lockedDriver }) =>
 
             <div className="space-y-4 overflow-y-auto flex-grow pr-1">
               <div className="bg-rose-950/30 border border-rose-900/50 rounded-xl p-3 text-[11px] text-rose-200 leading-relaxed">
-                Seleccione el motivo por el cual no se pudo realizar la entrega. El pedido cambiará a estatus <strong>REPROGRAMAR POR INCIDENCIA</strong>.
+                {incidenciaIsEntrega
+                  ? <>Seleccione el motivo por el cual no se pudo realizar la entrega. El pedido cambiará a estatus <strong>REPROGRAMAR POR INCIDENCIA</strong>.</>
+                  : <>Seleccione el motivo de la incidencia durante la recolección. El folio cambiará a estatus <strong>REPROGRAMAR POR INCIDENCIA</strong>.</>
+                }
               </div>
 
               <div className="space-y-2">
@@ -1015,18 +1044,13 @@ export const Chofer: React.FC<{ lockedDriver?: string }> = ({ lockedDriver }) =>
                   Motivo de la Incidencia <span className="text-rose-400">*</span>
                 </label>
                 <div className="space-y-2">
-                  {INCIDENCIA_OPCIONES.map((opcion) => {
+                  {opcionesIncidencia.map((opcion) => {
                     const selected = incidenciaMotivo === opcion;
                     return (
                       <button
                         key={opcion}
                         type="button"
-                        onClick={() => {
-                          setIncidenciaMotivo(opcion);
-                          if (opcion !== 'Otros') {
-                            setIncidenciaDetalle('');
-                          }
-                        }}
+                        onClick={() => setIncidenciaMotivo(opcion)}
                         className={`w-full text-left px-3.5 py-3 rounded-xl border text-xs font-bold transition flex items-center justify-between cursor-pointer ${
                           selected
                             ? 'bg-rose-950/60 border-rose-500 text-white shadow-sm'
@@ -1045,21 +1069,21 @@ export const Chofer: React.FC<{ lockedDriver?: string }> = ({ lockedDriver }) =>
                 </div>
               </div>
 
-              {incidenciaMotivo === 'Otros' && (
-                <div className="animate-fade-in">
-                  <label className="block text-[10px] font-bold text-rose-300 uppercase tracking-widest mb-1.5">
-                    Explique el motivo de la incidencia <span className="text-rose-400">*</span>
-                  </label>
-                  <textarea 
-                    placeholder="Describa brevemente por qué no se pudo entregar el material..."
-                    value={incidenciaDetalle}
-                    onChange={(e) => setIncidenciaDetalle(e.target.value)}
-                    rows={3}
-                    required
-                    className="w-full bg-slate-950 border border-rose-800/70 text-slate-100 text-xs rounded-lg p-2.5 focus:outline-none focus:ring-1 focus:ring-rose-500 font-semibold"
-                  />
-                </div>
-              )}
+              <div>
+                <label className="block text-[10px] font-bold text-rose-300 uppercase tracking-widest mb-1.5">
+                  Comentarios de la Incidencia {incidenciaMotivo === 'Otros' ? <span className="text-rose-400">*</span> : <span className="text-slate-500 font-normal">(Opcional)</span>}
+                </label>
+                <textarea 
+                  placeholder={incidenciaIsEntrega
+                    ? 'Describa brevemente lo ocurrido o detalles de la entrega...'
+                    : 'Describa qué ocurrió con el proveedor o el material recolectado...'}
+                  value={incidenciaDetalle}
+                  onChange={(e) => setIncidenciaDetalle(e.target.value)}
+                  rows={3}
+                  required={incidenciaMotivo === 'Otros'}
+                  className="w-full bg-slate-950 border border-rose-800/70 text-slate-100 text-xs rounded-lg p-2.5 focus:outline-none focus:ring-1 focus:ring-rose-500 font-semibold"
+                />
+              </div>
 
               {/* Optional Photo Evidence block */}
               <div>
@@ -1141,7 +1165,8 @@ export const Chofer: React.FC<{ lockedDriver?: string }> = ({ lockedDriver }) =>
             </div>
           </div>
         </div>
-      )}
+        );
+      })()}
 
       {/* ODÓMETRO / MILEAGE ENTRY MODAL */}
       {mileageTaskToStart && (

@@ -6,7 +6,7 @@
 import React, { useState } from 'react';
 import { useLogistika, formatedDisplayDate, formatedDisplayDateTime } from '../context/LogistikaContext';
 import { Pedido, Recoleccion } from '../types';
-import { Clipboard, Truck, Search, Plus, MapPin, Eye, FileText, CheckCircle2, MessageCircle, MoreVertical, X, Upload, Calendar, Settings, Edit2, Trash2 } from 'lucide-react';
+import { Clipboard, Truck, Search, Plus, MapPin, Eye, FileText, CheckCircle2, MessageCircle, MoreVertical, X, Upload, Calendar, Settings, Edit2, Trash2, AlertTriangle, Camera } from 'lucide-react';
 import Swal from 'sweetalert2';
 import { compressBase64Image } from '../lib/imageCompressor';
 
@@ -535,6 +535,7 @@ export const Compras: React.FC = () => {
                         r.estatus === 'REVISADO' ? 'bg-slate-800 text-slate-300 border border-slate-700' :
                         r.estatus === 'PROGRAMADO' ? 'bg-sky-950 text-sky-400 border border-sky-900' :
                         r.estatus === 'EN RUTA' ? 'bg-teal-950 text-teal-400 border border-teal-900' :
+                        r.estatus === 'REPROGRAMAR POR INCIDENCIA' ? 'bg-rose-950 text-rose-400 border border-rose-800' :
                         r.estatus === 'FINALIZADO' || r.estatus === 'RECOLECTADO' ? 'bg-emerald-950 text-emerald-400 border border-emerald-900' :
                         'bg-slate-800 text-slate-400 border border-slate-700'
                       }`}>
@@ -574,6 +575,41 @@ export const Compras: React.FC = () => {
                       </div>
                     )}
 
+                    {r.incidenciaMotivo && (
+                      <div className="bg-rose-950/30 border border-rose-800/70 rounded-lg p-2.5 text-[11px] space-y-1">
+                        <div className="flex items-center justify-between gap-2 text-rose-400">
+                          <span className="font-extrabold uppercase tracking-wider text-[9px] flex items-center gap-1">
+                            <AlertTriangle size={11} /> Incidencia en Recolección
+                          </span>
+                          {r.incidenciaFecha && (
+                            <span className="font-mono text-[9px] text-rose-300/80">{formatedDisplayDateTime(r.incidenciaFecha)}</span>
+                          )}
+                        </div>
+                        <p className="font-bold text-rose-200">{r.incidenciaMotivo}</p>
+                        {r.incidenciaDetalle && (
+                          <p className="text-rose-100/90 bg-slate-950/60 p-1.5 rounded italic whitespace-pre-wrap break-words">
+                            {r.incidenciaDetalle}
+                          </p>
+                        )}
+                        {(r.incidenciaReportadoPor || r.incidenciaChofer) && (
+                          <p className="text-[10px] text-rose-300/80">
+                            Reportó: <span className="font-semibold">
+                              {r.incidenciaReportadoPor === 'LOGISTICA' || r.incidenciaReportadoPor === 'ADMIN'
+                                ? `${r.incidenciaReportadoPor}${r.incidenciaChofer ? ` (Chofer: ${r.incidenciaChofer})` : ''}`
+                                : (r.incidenciaChofer || r.incidenciaReportadoPor)}
+                            </span>
+                          </p>
+                        )}
+                      </div>
+                    )}
+
+                    {r.comentarioChofer && (
+                      <div className="bg-emerald-950/20 border border-emerald-900/30 rounded-lg p-2.5 text-[11px] text-teal-300">
+                        <span className="font-bold uppercase tracking-wider text-[8px] text-slate-400 block mb-0.5">Comentarios Chofer / Cierre:</span>
+                        <span className="italic leading-relaxed block bg-slate-900/40 p-1.5 rounded">{r.comentarioChofer}</span>
+                      </div>
+                    )}
+
                     {r.captura && r.captura.trim() !== '' && (
                       <button 
                         type="button"
@@ -591,6 +627,69 @@ export const Compras: React.FC = () => {
                         className="w-full text-amber-400 text-[10px] font-bold bg-amber-950/50 border border-amber-900 px-2 py-2 rounded inline-flex items-center justify-center gap-1 cursor-pointer hover:bg-amber-900/60 transition"
                       >
                         👁️ VER CAPTURA DE PANTALLA
+                      </button>
+                    )}
+
+                    {r.fotos && r.fotos.length > 0 && (
+                      <button
+                        type="button"
+                        onClick={() => {
+                          const pics = r.fotos || [];
+                          Swal.fire({
+                            title: `Fotos de lo Recolectado: ${r.id}`,
+                            html: `
+                              <div class="grid grid-cols-2 gap-2 max-h-96 overflow-y-auto p-1">
+                                ${pics.map((f, i) => `
+                                  <div class="relative border border-slate-800 rounded-lg overflow-hidden bg-slate-950 aspect-[4/3]">
+                                    <img src="${f}" class="w-full h-full object-cover" />
+                                    <span class="absolute bottom-1 left-1 bg-slate-950/80 text-[9px] px-1.5 py-0.5 rounded text-slate-300 font-mono">#${i + 1}</span>
+                                  </div>
+                                `).join('')}
+                              </div>
+                            `,
+                            background: '#0d1b2a',
+                            color: '#fff',
+                            confirmButtonColor: '#10b981',
+                            confirmButtonText: 'Cerrar'
+                          });
+                        }}
+                        className="w-full text-emerald-400 text-[10px] font-bold bg-emerald-950/50 border border-emerald-900 px-2 py-2 rounded inline-flex items-center justify-center gap-1 cursor-pointer hover:bg-emerald-900/60 transition"
+                      >
+                        <Camera size={12} />
+                        VER FOTOS DE RECOLECCIÓN ({r.fotos.length})
+                      </button>
+                    )}
+
+                    {r.incidenciaFotos && r.incidenciaFotos.length > 0 && (
+                      <button
+                        type="button"
+                        onClick={() => {
+                          const pics = r.incidenciaFotos || [];
+                          Swal.fire({
+                            title: `Fotos de Incidencia: ${r.id}`,
+                            html: `
+                              <div class="space-y-3">
+                                <p class="text-xs text-rose-300">Motivo: <strong>${r.incidenciaMotivo || ''}</strong></p>
+                                <div class="grid grid-cols-2 gap-2 max-h-96 overflow-y-auto p-1">
+                                  ${pics.map((f, i) => `
+                                    <div class="relative border border-rose-900/60 rounded-lg overflow-hidden bg-slate-950 aspect-[4/3]">
+                                      <img src="${f}" class="w-full h-full object-cover" />
+                                      <span class="absolute bottom-1 left-1 bg-slate-950/80 text-[9px] px-1.5 py-0.5 rounded text-rose-300 font-mono">#${i + 1}</span>
+                                    </div>
+                                  `).join('')}
+                                </div>
+                              </div>
+                            `,
+                            background: '#0d1b2a',
+                            color: '#fff',
+                            confirmButtonColor: '#e11d48',
+                            confirmButtonText: 'Cerrar'
+                          });
+                        }}
+                        className="w-full text-rose-300 text-[10px] font-bold bg-rose-950/50 border border-rose-800 px-2 py-2 rounded inline-flex items-center justify-center gap-1 cursor-pointer hover:bg-rose-900/60 transition"
+                      >
+                        <Camera size={12} />
+                        VER FOTOS DE INCIDENCIA ({r.incidenciaFotos.length})
                       </button>
                     )}
                   </div>
